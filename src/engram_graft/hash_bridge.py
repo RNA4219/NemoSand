@@ -1,0 +1,143 @@
+"""Causal cross-tokenizer UTF-8 suffix bridge and 64-bit rolling N-gram hashing."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+
+DEAD_TOKEN = -1
+MASK64 = 0xFFFFFFFFFFFFFFFF
+
+
+def shuffle_in_bucket(
+    row_id: int,
+    offset: int,
+    prime: int,
+    seed: int = 42,
+    slot: int = 0,
+    col: int = 0,
+) -> int:
+    """Deterministic SplitMix64 scrambler within [offset, offset + prime) for SHUFFLED_HASH controls."""
+    if prime <= 0:
+        raise ValueError("prime bucket size must be positive")
+    r = (row_id - offset) & MASK64
+    salt = ((seed & MASK64) * 64 + slot * 24 + col + 1) & MASK64
+    x = (r + (0x9E3779B97F4A7C15 * salt)) & MASK64
+    x = ((x ^ (x >> 30)) * 0xBF58476D1CE4E5B9) & MASK64
+    x = ((x ^ (x >> 27)) * 0x94D049BB133111EB) & MASK64
+    x = (x ^ (x >> 31)) & MASK64
+    return int(offset + (x % prime))
+
+
+def compute_engram_row_ids(
+    donor_token_ids: Sequence[int],
+    *,
+    token_map: Sequence[int],
+    pad_mapped: int,
+    multipliers: Sequence[int],
+    head_offsets: Sequence[int],
+    head_primes: Sequence[int],
+    ngram_size: int = 4,
+    heads_per_ngram: int = 8,
+    dead_current: bool = False,
+    shuffled: bool = False,
+    shuffle_seed: int = 42,
+    slot: int = 0,
+) -> list[int]:
+    """Exact bit-identical port of DeepSeek-V4.1 rolling XOR-multiply-prime-mod N-gram hash."""
+    n_cols = (ngram_size - 1) * heads_per_ngram
+    if len(multipliers) != ngram_size:
+        raise ValueError(f"Expected {ngram_size} multipliers, got {len(multipliers)}")
+    if len(head_offsets) != n_cols or len(head_primes) != n_cols:
+        raise ValueError(f"Expected {n_cols} head offsets/primes")
+
+    def canonical_id(tid: int) -> int:
+        if tid < 0 or tid >= len(token_map):
+            return DEAD_TOKEN
+        return int(token_map[tid])
+
+    n_ds = len(donor_token_ids)
+    toks = [0] * ngram_size
+    blocked = dead_current or (n_ds <= 0)
+    c0 = DEAD_TOKEN if blocked else canonical_id(donor_token_ids[n_ds - 1])
+    blocked = blocked or (c0 == DEAD_TOKEN)
+    toks[0] = pad_mapped if blocked else c0
+
+    for shift in range(1, ngram_size):
+        idx = n_ds - 1 - shift
+        c = DEAD_TOKEN if idx < 0 else canonical_id(donor_token_ids[idx])
+        blocked = blocked or (c == DEAD_TOKEN)
+        toks[shift] = pad_mapped if blocked else c
+
+    out_rows = [0] * n_cols
+    rolling = (toks[0] * (multipliers[0] & MASK64)) & MASK64
+    for order in range(1, ngram_size):
+        term = (toks[order] * (multipliers[order] & MASK64)) & MASK64
+        rolling = (rolling ^ term) & MASK64
+        for h in range(heads_per_ngram):
+            col = (order - 1) * heads_per_ngram + h
+            prime = int(head_primes[col])
+            offset = int(head_offsets[col])
+            rid = int((rolling % prime) + offset)
+            if shuffled:
+                rid = shuffle_in_bucket(rid, offset, prime, seed=shuffle_seed, slot=slot, col=col)
+            out_rows[col] = rid
+    return out_rows
+
+
+class CausalCrossTokenizerBridge:
+    """Strictly causal UTF-8 byte-suffix bridge from recipient tokens to donor N-gram row IDs."""
+
+    def __init__(
+        self,
+        *,
+        recipient_decode_piece: Callable[[int], bytes],
+        recipient_is_control: Callable[[int], bool],
+        donor_encode_utf8: Callable[[bytes], Sequence[int]],
+        window_tokens: int = 8,
+    ) -> None:
+        if window_tokens < 1:
+            raise ValueError("window_tokens must be >= 1")
+        self._decode_piece = recipient_decode_piece
+        self._is_control = recipient_is_control
+        self._donor_encode = donor_encode_utf8
+        self.window_tokens = window_tokens
+
+    def donor_suffix_ids(self, recipient_prefix: Sequence[int], pos: int) -> tuple[bool, list[int]]:
+        """Return (is_dead, donor_ids_for_trailing_window) using ONLY recipient_prefix[:pos+1]."""
+        if pos < 0 or pos >= len(recipient_prefix):
+            return True, []
+        cur_tok = recipient_prefix[pos]
+        if self._is_control(cur_tok):
+            return True, []
+
+        start = max(0, pos - (self.window_tokens - 1))
+        for k in range(pos, start - 1, -1):
+            if self._is_control(recipient_prefix[k]):
+                start = k + 1
+                break
+        if start > pos:
+            return True, []
+
+        raw = b"".join(self._decode_piece(recipient_prefix[k]) for k in range(start, pos + 1))
+        if not raw:
+            return True, []
+        return False, list(self._donor_encode(raw))
+
+
+def match_shared_vocabulary(
+    donor_pieces: Sequence[tuple[int, bytes, bool]],
+    recipient_pieces: Sequence[tuple[int, bytes, bool]],
+) -> list[tuple[int, int, bytes]]:
+    """Find canonical lowest-ID exact byte-identical non-control vocabulary pairs (donor_id, recipient_id, piece)."""
+    donor_first: dict[bytes, int] = {}
+    for tid, raw, is_ctrl in donor_pieces:
+        if not is_ctrl and raw and raw not in donor_first:
+            donor_first[raw] = tid
+
+    recip_first: dict[bytes, int] = {}
+    for tid, raw, is_ctrl in recipient_pieces:
+        if not is_ctrl and raw and raw not in recip_first:
+            recip_first[raw] = tid
+
+    shared_bytes = sorted(set(donor_first).intersection(recip_first), key=lambda b: (donor_first[b], recip_first[b]))
+    return [(donor_first[b], recip_first[b], b) for b in shared_bytes]

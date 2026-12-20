@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "engram-graft"
+version = "0.1.0"
+description = "Zero-copy cross-tokenizer, cross-model conditional memory (Engram) grafting onto frozen LLMs"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "RNA4219" }]
+keywords = ["llm", "engram", "conditional-memory", "moe", "gguf", "llama-cpp", "cross-tokenizer"]
+dependencies = []
+
+[project.optional-dependencies]
+train = ["numpy>=1.24", "torch>=2.1"]
+dev = ["pytest>=7.4"]
+
+[project.scripts]
+engram-graft = "engram_graft.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

@@ -1,0 +1,25 @@
+# Anchored root build/temp artifacts
+/dist/
+/build/
+/.pytest_cache/
+/.ruff_cache/
+/.coverage
+/engram-graft
+/engram-graft.exe
+
+# Python bytecode & virtualenvs
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Large model weights & sidecars
+*.gguf
+*.gguf_file
+*.bin
+*.npy
+*.safetensors
+
+# Tsuzuri authoring records (kept out of public git tree by default)
+*.tsuzuri/

@@ -1,0 +1,69 @@
+{
+  "donor_model": "deepseek-ai/DeepSeek-V4.1-Flash-1214 (196.6B Engram table, [256, 768022850], Q8_0 208.9 GB)",
+  "recipient_model": "mistralai/NemoChonk-Nano-95B-A7B-Preview (95B MoE, 7B active, tekken 262,144 vocab)",
+  "bridge_verification": {
+    "aligned_byte_boundaries": "572/572",
+    "hash_agreement_24_heads_pct": 100.0,
+    "cpu_bridge_latency_us_per_tok": 6.46,
+    "cold_nvme_batched_madvise_dequant_us_per_tok": 159.1,
+    "warm_sidecar_total_us_per_tok": 25.3,
+    "alpha0_max_delta_logit": 0.0,
+    "zero_value_max_delta_logit": 0.0,
+    "gpu_sidecar_vram_q8_0_mib": 153.0
+  },
+  "shared_lexical_anchors": {
+    "exact_utf8_matched_tokens": 80349,
+    "heldout_tok_embd_top1_pct": 98.97,
+    "heldout_tok_embd_top5_pct": 99.76,
+    "m3_lm_head_top1_pct": 69.63,
+    "m4_readout_weighted_lm_head_top1_pct": 80.37,
+    "m4_readout_weighted_lm_head_top5_pct": 92.77
+  },
+  "mhc_blk1_stream_audit": {
+    "stream_rms": [0.0189, 0.0142, 0.9570],
+    "pairwise_cosine": {
+      "stream_0_1": 0.7193,
+      "stream_0_2": 0.0255,
+      "stream_1_2": -0.1089
+    },
+    "unmasked_all3_stream1_runaway_gate": 0.53599,
+    "post_sigmoid_stream_mask": [0.0, 0.0, 1.0]
+  },
+  "iq2xs_m3_nll_gap_closed_pct": {
+    "engram_val_3275_tok": 6.6,
+    "wikitext2_8k_test": 7.8,
+    "aa_omniscience_300_tf": 7.0
+  },
+  "mxfp4_phase_m1_aa_omni_300_tf": {
+    "base_item_nll": 4.151752,
+    "true_item_nll": 4.154380,
+    "shuffled_item_nll": 4.213805,
+    "true_vs_shuffled_wins": 157,
+    "true_vs_shuffled_losses": 143
+  },
+  "mxfp4_m4_sparse_aa_omni_100_direct": {
+    "config": {
+      "insertion_layer": 1,
+      "stream_mask": [0.0, 0.0, 1.0],
+      "gate_tau": 0.05,
+      "alpha0": 0.80
+    },
+    "true_active_rate": 0.066,
+    "shuffled_active_rate": 0.001,
+    "shuffled_silent_items_on_omni300": "293/300 (97.7%)",
+    "base_exact_acc": 0.14,
+    "shuffled_exact_acc": 0.14,
+    "true_exact_acc": 0.18,
+    "tau003_true_exact_acc": 0.17,
+    "base_omniscience_score": -0.720,
+    "shuffled_omniscience_score": -0.720,
+    "true_omniscience_score": -0.640,
+    "base_token_f1": 0.2112,
+    "shuffled_token_f1": 0.2042,
+    "true_token_f1": 0.2363,
+    "base_mean_gen_tokens": 32.0,
+    "true_mean_gen_tokens": 30.9,
+    "wins_vs_base": 5,
+    "losses_vs_base": 1
+  }
+}
