@@ -19,6 +19,11 @@ dev = ["pytest>=7.4"]
 
 [project.scripts]
 engram-graft = "engram_graft.cli:main"
+nemosand = "engram_graft.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/RNA4219/NemoSand"
+Repository = "https://github.com/RNA4219/NemoSand"
 
 [tool.setuptools.packages.find]
 where = ["src"]

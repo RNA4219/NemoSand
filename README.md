@@ -1,13 +1,19 @@
-# cross-model-engram-graft
+# NemoSand
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![CI](https://github.com/RNA4219/cross-model-engram-graft/actions/workflows/ci.yml/badge.svg)](https://github.com/RNA4219/cross-model-engram-graft/actions/workflows/ci.yml)
+[![CI](https://github.com/RNA4219/NemoSand/actions/workflows/ci.yml/badge.svg)](https://github.com/RNA4219/NemoSand/actions/workflows/ci.yml)
 
-**Zero-copy cross-tokenizer, cross-architecture Conditional Memory (Engram) grafting onto frozen LLMs.**
+<p align="center">
+  <img src="assets/hero.jpg" width="380" alt="NemoSand: NemoChonk orange tabby cat in a DeepSeek whale suit with a LongCat elongated torso">
+</p>
 
-`cross-model-engram-graft` grafts a pretrained 196.6B-parameter Conditional Memory (`Engram`) lookup table from a donor frontier model (`DeepSeek-V4.1-Flash-1214`, `208.9 GB` `Q8_0`) directly onto a completely heterogeneous frozen recipient model (`NemoChonk-Nano-95B-A7B-Preview`, 95B MoE / 7B active, `tekken` 262,144-vocab tokenizer) — **without modifying a single byte of either GGUF file and adding only `153 MiB` of GPU VRAM**.
+**Zero-copy cross-tokenizer, cross-architecture Conditional Memory (`Engram`) grafting onto frozen LLMs.**
 
-*[日本語ドキュメントは英語パートの下にあります / Japanese documentation follows below.](#cross-model-engram-graft日本語ドキュメント)*
+`NemoSand` grafts a pretrained **196.6B-parameter** Conditional Memory (`Engram`) lookup table from a donor frontier model (`DeepSeek-V4.1-Flash-1214`, `208.9 GB` `Q8_0`) directly onto a completely heterogeneous frozen recipient model (`NemoChonk-Nano-95B-A7B-Preview`, 95B MoE / 7B active, `tekken` 262,144-vocab tokenizer) — **without modifying a single byte of either GGUF file and adding only `153 MiB` of GPU VRAM**.
+
+> **Why `196.6B` onto `95B`? (The LongCat Scaling Ratio)**: Guided by the **LongCat** Engram scaling findings (*Scaling Embeddings Outperforms Scaling Experts in Language Models*), which show that pairing an MoE backbone with an $\approx 1\text{--}2\times$ $O(1)$ N-gram lookup memory maximizes factual capacity per active FLOP, `DeepSeek-V4.1`'s `196.6B` Engram table lands right at the **`2.07×` (`196.6B / 95B`)** sweet spot for `NemoChonk-Nano-95B` *(illustrated above: Mistral/NemoChonk chonky orange cat × DeepSeek blue whale suit × LongCat elongated body)*.
+
+*[日本語ドキュメントは英語パートの下にあります / Japanese documentation follows below.](#nemosand日本語ドキュメント)*
 
 ---
 
@@ -18,17 +24,17 @@
 - **`llama.cpp` Sidecar Runtime (`b13522`)**: Read-only `mmap` + batched `MADV_WILLNEED` NVMe readahead (`11.0×` cold speedup, `159.1 μs/tok` cold / `25.3 μs/tok` warm), `Q8_0` sidecar weights (`153 MiB` VRAM), and verified bit-exact baseline parity (`MAX_DELTA_LOGIT = 0.0000000` at `alpha = 0`).
 - **Causal Negative-Control Verification (`SHUFFLED_HASH`)**: Deterministic SplitMix64 within-bucket row scrambling isolates genuine 196.6B factual retrieval from generic residual perturbation.
 
-> **Scope Note**: This repository provides the portable Python package/CLI, adapter training script, `llama.cpp` C++ patches, and empirical verification artifacts. Donor and recipient GGUF model checkpoints are downloaded separately from their respective official Hugging Face repositories.
+> **Scope Note**: This repository provides the portable Python package/CLI (`nemosand` / `engram-graft`), adapter training script, `llama.cpp` C++ patches, and empirical verification artifacts. Donor and recipient GGUF model checkpoints are downloaded separately from their respective official Hugging Face repositories.
 
 ---
 
 ## Installation
 
-The core `engram-graft` package and CLI use **zero external dependencies** (Python 3.10+ standard library only). Install the optional `[train,dev]` extras only when training new adapters or running the test suite.
+The core package and CLI (`nemosand` / `engram-graft`) use **zero external dependencies** (Python 3.10+ standard library only). Install the optional `[train,dev]` extras only when training new adapters or running the test suite.
 
 ```bash
-git clone https://github.com/RNA4219/cross-model-engram-graft.git
-cd cross-model-engram-graft
+git clone https://github.com/RNA4219/NemoSand.git
+cd NemoSand
 python -m pip install -e .
 # Optional: adapter training (numpy + torch) and test runner (pytest)
 python -m pip install -e ".[train,dev]"
@@ -42,13 +48,13 @@ Verify the cross-tokenizer 24-head rolling N-gram hash bridge and audit the bund
 
 ```bash
 # 1. Compute causal cross-tokenizer 24-head 4-gram row IDs (TRUE vs SHUFFLED control)
-engram-graft hash-demo --pieces attribute - specifier - sequence --pretty
+nemosand hash-demo --pieces attribute - specifier - sequence --pretty
 
 # 2. Audit signal-vs-noise NLL decomposition and AA-Omniscience accuracy lift
-engram-graft audit-results --results-dir results --pretty
+nemosand audit-results --results-dir results --pretty
 
 # 3. Inspect and dequantize any row of a Q8_0 Engram GGUF sidecar via read-only mmap
-engram-graft inspect-q8 \
+nemosand inspect-q8 \
   --file DeepSeek-V4.1-Flash-1214-engram-Q8_0.gguf_file \
   --data-offset 192 --num-rows 768022850 --row-id 123456 --pretty
 ```
@@ -56,8 +62,8 @@ engram-graft inspect-q8 \
 To wire the sidecar runtime into `llama.cpp` (`b13522`) and train a folded `M4-Sparse` adapter:
 
 ```bash
-git -C /path/to/llama.cpp apply /path/to/cross-model-engram-graft/patches/llama_cpp_b13522/llama.h.diff
-git -C /path/to/llama.cpp apply /path/to/cross-model-engram-graft/patches/llama_cpp_b13522/nemochonk.cpp.diff
+git -C /path/to/llama.cpp apply /path/to/NemoSand/patches/llama_cpp_b13522/llama.h.diff
+git -C /path/to/llama.cpp apply /path/to/NemoSand/patches/llama_cpp_b13522/nemochonk.cpp.diff
 
 python scripts/train_sparse_engram_adapter.py \
   --data-dir ./data --asset-dir ./assets --out-dir ./adapters_out
@@ -115,10 +121,11 @@ Released under the [MIT License](LICENSE).
 
 ---
 
-# cross-model-engram-graft（日本語ドキュメント）
+# NemoSand（日本語ドキュメント）
 
-`cross-model-engram-graft` は、ある大規模言語モデルで事前学習された巨大な条件付き記憶（Engram）テーブルを、トークナイザも隠れ次元も異なる別の凍結LLMへゼロコピーで移植するためのツールキットおよび実証データです。
+`NemoSand` は、ある大規模言語モデルで事前学習された巨大な条件付き記憶（Engram）テーブルを、トークナイザも隠れ次元も異なる別の凍結LLMへゼロコピーで移植するためのツールキットおよび実証データです。
 208.9 GBのドナーGGUFや95Bバックボーンの重みを1バイトも書き換えず、GPU側の追加VRAMを153 MiBに抑えたまま、ホスト側のメモリマップ参照だけで長尾の事実知識を補強できます。
+本実験はLongCatのEngramスケーリング論文（バックボーンの約1〜2倍の条件付き記憶が最適とする知見）に基づき、95Bの `NemoChonk-Nano` へ `2.07倍` にあたる `DeepSeek-V4.1` の196.6B Engramを組み合わせています（冒頭のイラストはMistral系 `NemoChonk` の茶トラ猫・`DeepSeek` のクジラ・`LongCat` の長い胴体を掛け合わせたモチーフです）。
 なお、本リポジトリはブリッジ実装・アダプタ学習コード・`llama.cpp` パッチ・検証結果を提供するものであり、ドナーおよびバックボーンのGGUF重み本体はHugging Faceの各公式配布元から取得します。
 
 ## 何ができるか
@@ -134,8 +141,8 @@ Released under the [MIT License](LICENSE).
 アダプタの再学習や単体テストを実行する場合のみ、`[train,dev]` オプションを追加で指定してください。
 
 ```bash
-git clone https://github.com/RNA4219/cross-model-engram-graft.git
-cd cross-model-engram-graft
+git clone https://github.com/RNA4219/NemoSand.git
+cd NemoSand
 python -m pip install -e .
 # アダプタ再学習や単体テストも実行する場合
 python -m pip install -e ".[train,dev]"
@@ -147,21 +154,21 @@ python -m pip install -e ".[train,dev]"
 
 ```bash
 # 1. トークナイザ跨ぎの24ヘッド4-gramハッシュ（TRUE vs SHUFFLED）を確認する
-engram-graft hash-demo --pieces attribute - specifier - sequence --pretty
+nemosand hash-demo --pieces attribute - specifier - sequence --pretty
 
 # 2. 同梱の検証結果からシグナル・背景漏れノイズ分解とAA-Omniscience改善率を監査する
-engram-graft audit-results --results-dir results --pretty
+nemosand audit-results --results-dir results --pretty
 
 # 3. 任意のQ8_0 Engram GGUFテーブルの指定行をmmapで読み出して検査する
-engram-graft inspect-q8 --file DeepSeek-V4.1-Flash-1214-engram-Q8_0.gguf_file --data-offset 192 --num-rows 768022850 --row-id 123456 --pretty
+nemosand inspect-q8 --file DeepSeek-V4.1-Flash-1214-engram-Q8_0.gguf_file --data-offset 192 --num-rows 768022850 --row-id 123456 --pretty
 ```
 
 実モデルの推論へ組み込む場合は、`llama.cpp`（`b13522`）に `patches/llama_cpp_b13522/` 配下の2つの差分を適用してビルドし、`scripts/train_sparse_engram_adapter.py` で畳み込み済みのアダプタバイナリを生成します。
 
 ```bash
 # llama.cpp (b13522) へのサイドカーパッチ適用
-git -C /path/to/llama.cpp apply /path/to/cross-model-engram-graft/patches/llama_cpp_b13522/llama.h.diff
-git -C /path/to/llama.cpp apply /path/to/cross-model-engram-graft/patches/llama_cpp_b13522/nemochonk.cpp.diff
+git -C /path/to/llama.cpp apply /path/to/NemoSand/patches/llama_cpp_b13522/llama.h.diff
+git -C /path/to/llama.cpp apply /path/to/NemoSand/patches/llama_cpp_b13522/nemochonk.cpp.diff
 
 # M4-Sparse アダプタの学習と単一行列への畳み込み
 python scripts/train_sparse_engram_adapter.py --data-dir ./data --asset-dir ./assets --out-dir ./adapters_out

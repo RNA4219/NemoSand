@@ -210,7 +210,7 @@ def test_zero_private_leaks_across_repository() -> None:
         rel_parts = path.relative_to(REPO_ROOT).parts
         if any(p.startswith(".git") or p.endswith(".tsuzuri") or p in ("__pycache__", ".pytest_cache") for p in rel_parts):
             continue
-        if path.suffix in (".pyc", ".pyd", ".so", ".dll", ".exe", ".bin", ".npy"):
+        if path.suffix.lower() in (".pyc", ".pyd", ".so", ".dll", ".exe", ".bin", ".npy", ".jpg", ".jpeg", ".png", ".webp"):
             continue
         txt = path.read_text(encoding="utf-8", errors="replace")
         checked += 1
