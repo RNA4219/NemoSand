@@ -19,8 +19,8 @@
 
 ## Key Capabilities
 
-- **Zero-Copy Causal UTF-8 Suffix Bridge (`6.46 μs/token`)**: Bridges arbitrary tokenizers (`tekken` $\to$ `DeepSeek-V4.1` canonical `engram.token_map`) via strictly causal trailing UTF-8 byte-boundary retokenization, achieving **`100.0%` (`572/572`)** 24-head 4-gram hash bucket agreement with zero table reallocation.
-- **80,349-Token Lexical + Readout Subspace Alignment**: Anchors the cross-model linear projection ($5120 \to 3072$) across `80,349` exact byte-matched shared vocabulary tokens (`tok_embd` Top-1 nearest-neighbor accuracy **`98.97%`**, untied `LM Head` readout Top-1 accuracy **`80.37%`**) folded directly into a single runtime projection matrix (`W_grafted = P @ W_donor`).
+- **Zero-Copy Causal UTF-8 Suffix Bridge (`6.46 μs/token`, C++ on DGX Spark CPU)**: Bridges arbitrary tokenizers (`tekken` $\to$ `DeepSeek-V4.1` canonical `engram.token_map`) by causally retokenizing only the trailing UTF-8 bytes of the past context window, achieving **`100.0%` (`572/572`)** 24-head 4-gram hash agreement across aligned UTF-8 token boundaries in English/Japanese/Code/Math validation samples with zero table reallocation.
+- **Shared Lexical + Readout Subspace Alignment (`80,349` anchors on this pair)**: Anchors the cross-model linear projection ($5120 \to 3072$) across exact byte-matched shared vocabulary tokens (`80,349` tokens for `DeepSeek-V4.1` $\to$ `NemoChonk`, `tok_embd` Top-1 nearest-neighbor accuracy **`98.97%`**, untied `LM Head` readout Top-1 accuracy **`80.37%`**) folded directly into a single runtime projection matrix (`W_grafted = P @ W_donor`).
 - **`llama.cpp` Sidecar Runtime (`b13522`)**: Read-only `mmap` + batched `MADV_WILLNEED` NVMe readahead (`11.0×` cold speedup, `159.1 μs/tok` cold / `25.3 μs/tok` warm), `Q8_0` sidecar weights (`153 MiB` VRAM), and verified bit-exact baseline parity (`MAX_DELTA_LOGIT = 0.0000000` at `alpha = 0`).
 - **Causal Negative-Control Verification (`SHUFFLED_HASH`)**: Deterministic SplitMix64 within-bucket row scrambling isolates genuine 196.6B factual retrieval from generic residual perturbation.
 
@@ -44,16 +44,16 @@ python -m pip install -e ".[train,dev]"
 
 ## Quick Start
 
-Verify the cross-tokenizer 24-head rolling N-gram hash bridge and audit the bundled empirical metrics immediately after installation (no model download required):
+Verify the cross-tokenizer 24-head rolling N-gram hash bridge (`#1`) and audit the bundled empirical metrics (`#2`) immediately after installation with no model download required (`#3` inspects any row of a downloaded donor `Q8_0` Engram GGUF file):
 
 ```bash
-# 1. Compute causal cross-tokenizer 24-head 4-gram row IDs (TRUE vs SHUFFLED control)
+# 1. Compute causal cross-tokenizer 24-head 4-gram row IDs (TRUE vs SHUFFLED, no weights required)
 nemosand hash-demo --pieces attribute - specifier - sequence --pretty
 
-# 2. Audit signal-vs-noise NLL decomposition and AA-Omniscience accuracy lift
+# 2. Audit signal-vs-noise NLL decomposition and AA-Omniscience lift (no weights required)
 nemosand audit-results --results-dir results --pretty
 
-# 3. Inspect and dequantize any row of a Q8_0 Engram GGUF sidecar via read-only mmap
+# 3. (After downloading donor GGUF) Inspect and dequantize any row of a Q8_0 Engram sidecar via mmap
 nemosand inspect-q8 \
   --file DeepSeek-V4.1-Flash-1214-engram-Q8_0.gguf_file \
   --data-offset 192 --num-rows 768022850 --row-id 123456 --pretty
@@ -73,12 +73,12 @@ python scripts/train_sparse_engram_adapter.py \
 
 ## How It Works: Four Structural Requirements for Cross-Model Engram Grafting
 
-Naive linear hidden-state regression across heterogeneous models fails due to tokenizer hash lock-in, multi-stream Hyper-Connection (`mHC`) interference, and background projection leakage on ordinary grammar tokens. Our architecture resolves each failure mode cleanly:
+Naive linear hidden-state regression across heterogeneous models fails due to tokenizer hash lock-in, stream interference on multi-stream Hyper-Connection (`mHC`) backbones, and background projection leakage on ordinary grammar tokens. Our architecture resolves each failure mode cleanly:
 
 1. **Zero-Copy Causal UTF-8 Suffix Bridge**: Instead of rebuilding or copying a 208.9 GB hash table (which drops unseen N-grams and explodes memory), we decode an 8-token causal UTF-8 suffix from the recipient stream, retokenize into the donor's canonical `engram.token_map`, and execute the exact 64-bit XOR-multiply-prime-mod lookup on CPU in `6.46 μs/token`.
 2. **Shallow Lexical-Anchor Insertion (`Layer 1` vs `Layer 14`)**: At mid-network (`Layer 14`), divergent architectural mixers (`MLA` vs Householder-3 `GDP` SSM) rotate representations out of alignment ($R^2 = 0.333$). Immediately after token embedding (`Layer 1`), both models remain anchored to a universal lexical basis ($R^2 = 0.618$), where `80,349` byte-identical shared tokens align `tok_embd` at `98.97%` Top-1 and untied `LM Head` unembeddings at `80.37%` Top-1.
-3. **Post-Sigmoid `mHC` Trunk Isolation**: In `NemoChonk-Nano-95B`, `Layer 1`'s three `mHC` streams have sharply asymmetric RMS norms `[0.0189, 0.0142, 0.9570]` (`cos(1, 2) = -0.1089`). Because `DeepSeek-V4.1`'s signed-sqrt gate evaluates `dot = 0` to `sigmoid(10^-3) ≈ 0.50025` (half-open!), zeroing gate weights causes runaway `0.536` injection into low-amplitude control streams. Applying `stream_mask = {0, 0, 1}` **post-sigmoid** isolates injection strictly to the `99.9%`-energy trunk (`Stream 2`).
-4. **Hard-Thresholded Sparse Sentinel Gating (`M4-Sparse`, `66×` Selectivity)**: Subtracting a hard post-sigmoid threshold $\tilde{g} = \max(0, g - \tau)$ ($\tau = 0.05$) silences `SHUFFLED_HASH` collisions to a **`0.1%` active rate** (`97.7%` of `AA-Omniscience-300` items completely untouched) while firing on **`6.6%` of `TRUE_HASH` rare-entity 4-grams** (`66.0×` selectivity), enabling high-gain factual injection (`alpha0 = 0.80`) without degrading ordinary syntax.
+3. **Post-Sigmoid `mHC` Trunk Isolation**: In `NemoChonk-Nano-95B`, `Layer 1`'s three `mHC` streams have sharply asymmetric RMS norms `[0.0189, 0.0142, 0.9570]` (`cos(1, 2) = -0.1089`). Because `DeepSeek-V4.1`'s signed-sqrt gate evaluates `dot = 0` to `sigmoid(10^-3) ≈ 0.50025` (half-open!), zeroing gate weights causes runaway `0.536` injection into the two low-RMS leading streams (`Streams 0–1`). Applying `stream_mask = {0, 0, 1}` **post-sigmoid** isolates injection strictly to the `99.9%`-energy trunk (`Stream 2`).
+4. **Hard-Thresholded Sparse Sentinel Gating (`M4-Sparse`, `66×` Selectivity)**: Subtracting a hard post-sigmoid threshold $\tilde{g} = \max(0, g - \tau)$ ($\tau = 0.05$) silences `SHUFFLED_HASH` collisions to a **`0.1%` token-level active rate** (leaving **`293/300 = 97.7%`** of `AA-Omniscience-300` items completely untouched at the item level) while firing on **`6.6%` of `TRUE_HASH` rare-entity 4-gram tokens** (`66.0×` selectivity), enabling high-gain factual injection (`alpha0 = 0.80`) without degrading ordinary syntax.
 
 ---
 
@@ -104,7 +104,7 @@ Qualitative rescues include exact multi-token technical nomenclature where unpat
 
 ### 3. `AAII-128` 4-Pillar Reasoning & Knowledge Suite (`MXFP4`, Budget-Forced `2048` tok)
 
-Full 4-arm evaluation across `AA-Omniscience-32`, `HLE-Gold-32` (*Humanity's Last Exam*), `GPQA-Diamond-32`, and `MMLU-ProX-JA-32` (`0%` mid-thought truncation via `2048`-token Budget-Forced `[/THINK]`). Every reasoning pillar rises monotonically from **`mx0` Base (`60/128`) $\to$ `mx1_pf` Prefill-Only (`67/128`, `+7`) $\to$ `mx1` All-Token (`71/128`, `+11`, `13W-2L`, exact McNemar `p = 0.0074`)**, cutting wall-clock time per correct answer from `123.5s` to `116.9s` (`mx2` `SHUFFLED_HASH` control is completing and will be appended):
+Full 4-arm evaluation on `AAII-128` — a 128-item suite combining 32 items each from four Artificial Analysis Intelligence Index pillars (`AA-Omniscience-32`, `HLE-Gold-32` [*Humanity's Last Exam*], `GPQA-Diamond-32`, and `MMLU-ProX-JA-32`) with `0%` mid-thought truncation via `2048`-token Budget-Forced `[/THINK]`. Total accuracy rises monotonically from **`mx0` Base (`60/128`) $\to$ `mx1_pf` Prefill-Only (`67/128`, `+7`) $\to$ `mx1` All-Token (`71/128`, `+11`, `13W-2L` vs `mx0`, exact McNemar `p = 0.0074`)**, improving all three reasoning benchmarks (`HLE-Gold-32`, `GPQA-Diamond-32`, `MMLU-ProX-JA-32`) while `AA-Omniscience-32` edged from `6/32` to `5/32`, and reducing DGX Spark wall-clock time per correct answer from `mx0`'s `123.5s` to `mx1`'s `116.9s` (`mx2` `SHUFFLED_HASH` control is completing and will be appended):
 
 | Configuration (`MXFP4` `AAII-128` Budget-Forced `2048` tok) | `AA-Omniscience-32` | `HLE-Gold-32` | `GPQA-Diamond-32` | `MMLU-ProX-JA-32` | Total (`128` items) | Sec / Correct ↓ |
 |---|---:|---:|---:|---:|---:|---:|
@@ -135,13 +135,14 @@ Released under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) (`SPDX-License
 
 `NemoSand` は、ある大規模言語モデルで事前学習された巨大な条件付き記憶（Engram）テーブルを、トークナイザも隠れ次元も異なる別の凍結LLMへゼロコピーで移植するためのツールキットおよび実証データです。
 208.9 GBのドナーGGUFや95Bバックボーンの重みを1バイトも書き換えず、GPU側の追加VRAMを153 MiBに抑えたまま、ホスト側のメモリマップ参照だけで長尾の事実知識を補強できます。
-本実験はLongCatのEngramスケーリング論文（バックボーンの約1〜2倍の条件付き記憶が最適とする知見）に基づき、95Bの `NemoChonk-Nano` へ `2.07倍` にあたる `DeepSeek-V4.1` の196.6B Engramを組み合わせています（冒頭のイラストはMistral系 `NemoChonk` の茶トラ猫・`DeepSeek` のクジラ・`LongCat` の長い胴体を掛け合わせたモチーフです）。
+この構成はバックボーンの約1〜2倍の条件付き記憶が最適とするLongCatのEngramスケーリング論文に基づき、95Bの `NemoChonk-Nano` へ `2.07倍` の `DeepSeek-V4.1` 196.6B Engramを組み合わせています。
+冒頭の図はMistral系 `NemoChonk` の茶トラ猫・`DeepSeek` のクジラ・`LongCat` の長い胴体を掛け合わせたモチーフです。
 なお、本リポジトリはブリッジ実装・アダプタ学習コード・`llama.cpp` パッチ・検証結果を提供するものであり、ドナーおよびバックボーンのGGUF重み本体はHugging Faceの各公式配布元から取得します。
 
 ## 何ができるか
 
-- 因果UTF-8終端ブリッジにより、異なるトークナイザ間（例：`tekken` 262,144語から `DeepSeek-V4.1` 正規化語彙）で24ヘッドの4-gramハッシュ行IDを1トークンあたり `6.46 μs` で算出できます。
-- 80,349語の共有語彙アンカーと高マージン対照学習を用いて、出力 `LM Head` 空間と整合したスパース翻訳アダプタを学習し、1枚の射影行列へ畳み込むことができます。
+- 直近トークンのUTF-8文字列終端だけを過去文脈から再トークン化する因果UTF-8終端ブリッジにより、異なるトークナイザ間（例：`tekken` 262,144語から `DeepSeek-V4.1` 正規化語彙）の24ヘッド4-gramハッシュ行IDをC++実装（DGX Spark CPU実測）で1トークンあたり `6.46 μs` で算出できます。
+- 共有語彙アンカー（実証ペアでは80,349語）と高マージン対照学習を用いて、出力 `LM Head` 空間と整合したスパース翻訳アダプタを学習し、1枚の射影行列へ畳み込むことができます。
 - 同梱の `llama.cpp`（`b13522` 基準）パッチを適用することで、208.9 GBの `Q8_0` Engramテーブルを `mmap` と一括 `MADV_WILLNEED` プリフェッチで高速に参照できます。
 - 同一アダプタ重みのままハッシュ行IDだけをバケット内で撹拌する `SHUFFLED_HASH` 対照群により、性能向上が単なる残差ノイズではなく実際の知識参照によるものかを検証できます。
 
@@ -160,16 +161,16 @@ python -m pip install -e ".[train,dev]"
 
 ## 使用方法
 
-導入した直後は、モデル重みが無くても同梱の検証データとCLIを使ってハッシュ算出と実測メトリクスの監査を確認できます。
+導入した直後は、モデル重みを用意しなくても同梱の評価データとCLIでハッシュ算出（`# 1`）と実測メトリクスの監査（`# 2`）を実行できます（`# 3` はドナーGGUF取得後に任意の行を検査するコマンドです）。
 
 ```bash
-# 1. トークナイザ跨ぎの24ヘッド4-gramハッシュ（TRUE vs SHUFFLED）を確認する
+# 1. トークナイザ跨ぎの24ヘッド4-gramハッシュ（TRUE vs SHUFFLED）を確認する（重み不要）
 nemosand hash-demo --pieces attribute - specifier - sequence --pretty
 
-# 2. 同梱の検証結果からシグナル・背景漏れノイズ分解とAA-Omniscience改善率を監査する
+# 2. 同梱の評価データからシグナル・背景漏れノイズ分解とAA-Omniscience改善率を監査する（重み不要）
 nemosand audit-results --results-dir results --pretty
 
-# 3. 任意のQ8_0 Engram GGUFテーブルの指定行をmmapで読み出して検査する
+# 3. （ドナーGGUF取得後）任意のQ8_0 Engram GGUFテーブルの指定行をmmapで読み出して検査する
 nemosand inspect-q8 --file DeepSeek-V4.1-Flash-1214-engram-Q8_0.gguf_file --data-offset 192 --num-rows 768022850 --row-id 123456 --pretty
 ```
 
@@ -186,17 +187,18 @@ python scripts/train_sparse_engram_adapter.py --data-dir ./data --asset-dir ./as
 
 ## 仕組み
 
-異なるモデル間で条件付き記憶をそのまま線形射影すると、トークナイザ不一致・多ストリーム干渉・通常語での背景ノイズ漏れの3点が障壁になるため、本実装では次の4段階の設計を採用しています。
+異なるモデル間で条件付き記憶をそのまま線形射影すると、トークナイザ不一致・多ストリーム構成モデルでのストリーム干渉・通常語での背景ノイズ漏れの3点が障壁になるため、本実装では次の4つの設計要素を採用しています。
 
-1. **ゼロコピー因果UTF-8終端ブリッジ**: 直近8トークンのUTF-8文字列終端をドナーの正規化語彙（`engram.token_map` 129,280語）へ因果的に再トークン化することで、208.9 GBのテーブルを無改変のまま境界一致572箇所すべてで24ヘッド完全一致（`100.0%`）を達成しています。
-2. **最浅層（`Layer 1`）への80,349語共有語彙アンカー移植**: 中盤層（`Layer 14`、文脈決定係数 `R^2 = 0.333`）ではモデル固有の非線形回転で共通基底が崩れるのに対し、Embedding直後の `Layer 1` では80,349語の完全一致語彙により `tok_embd` Top-1一致率 `98.97%`・出力 `LM Head` Top-1一致率 `80.37%` の線形翻訳が成立します。
-3. **シグモイド後の `mHC` 主幹ストリーム分離**: `NemoChonk` の `Layer 1` は3ストリームのRMS強度が `[0.0189, 0.0142, 0.9570]` と極端に非対称であり、内積ゼロが `sigmoid(10^-3) ≈ 0.50025` になる罠を避けるため、シグモイド後に `stream_mask = {0, 0, 1}` を掛けて微小な制御ストリームへの干渉を完全に遮断しています。
-4. **ハード閾値スパースゲート（`M4-Sparse`）**: シグモイド出力から閾値 `tau = 0.05` を差し引く `max(0, gate - tau)` により、通常トークンや `SHUFFLED_HASH` での誤発火率を `0.1%`（`AA-Omniscience` 300問中293問で完全無発火）に抑えつつ、真の4-gram発火率 `6.6%`（選択比 `66.0倍`）で強い知識注入（`alpha0 = 0.80`）を可能にしています。
+1. 因果UTF-8終端ブリッジで直近8トークンをドナーの正規化語彙（`engram.token_map` 129,280語）へ再トークン化し、英・日・コード・数学サンプルで双方のトークナイザのUTF-8文字境界が一致した572箇所すべてで24ヘッド完全一致（`100.0%`）を達成しています。
+2. 中盤層（`Layer 14`、`R^2 = 0.333`）ではモデル固有の回転で基底が崩れるのに対し、最浅層 `Layer 1` では80,349語の完全一致語彙により `tok_embd` Top-1 `98.97%`・出力 `LM Head` Top-1 `80.37%` の線形翻訳が成立します。
+3. `NemoChonk` の `Layer 1` は3ストリームのRMS強度が `[0.0189, 0.0142, 0.9570]` と非対称で内積ゼロが `sigmoid(10^-3) ≈ 0.50025` となるため、シグモイド後に `stream_mask = {0, 0, 1}` を掛けてRMSの小さい先頭2ストリームへの干渉を遮断し、主幹（`Stream 2`）のみへ注入しています。
+4. ハード閾値スパースゲート（`M4-Sparse`、`max(0, gate - 0.05)`）により `SHUFFLED_HASH` のトークン単位の誤発火率を `0.1%`（問題単位でも `AA-Omniscience` 300問中293問で無発火）へ抑えつつ、真の4-gram発火率 `6.6%`（選択比 `66.0倍`）で強い注入（`alpha0 = 0.80`）を可能にしています。
 
 ## 実測ベンチマーク結果
 
-ドナーに `DeepSeek-V4.1-Flash-1214` の196.6B Engramテーブル（`[256, 768,022,850]`、`Q8_0` 208.9 GB）、レシピエントに凍結した `NemoChonk-Nano-95B-A7B-Preview`（95B MoE・活性7B）を用い、`alpha = 0` 時の最大ロジット差が `0.0000000` であることを確認した上で評価しました。
-2bit量子化の `IQ2_XS` では独立した3つのNLLデータセットすべてで `MXFP4` との量子化ギャップの `6.6%〜7.8%` を回収し、さらにフル4bitの `MXFP4` 本体に対しても `M4-Sparse` が `AA-Omniscience-100` 直答正答率を `14.0%` から `18.0%`（相対 `+28.6%`、`Shuffled` 対照群は `14.0%` で無風）へ引き上げました。
+ドナーに `DeepSeek-V4.1-Flash-1214` の196.6B Engram（`Q8_0` 208.9 GB）を、レシピエントに凍結した `NemoChonk-Nano-95B`（95B MoE・活性7B）を用い、`alpha = 0` 時の最大ロジット差 `0.0000000` を確認した上で評価しました。
+2bit量子化の `IQ2_XS` では独立した3つのNLLデータセットすべてで `MXFP4` との量子化ギャップを `6.6%〜7.8%` 回収しました。
+フル4bitの `MXFP4` 本体でも、`M4-Sparse` が `AA-Omniscience-100` の直答正答率を `14.0%` から `18.0%`（相対 `+28.6%`）へ引き上げた一方、`Shuffled` 対照群は `14.0%` のまま変動しませんでした。
 
 | 構成（`MXFP4` 56 GiB バックボーン） | `AA-Omniscience-100` Exact ↑ | Omniscience Score ↑ | Token F1 ↑ | 平均生成長 | 対照群・発火特性 |
 |---|---:|---:|---:|---:|---|
@@ -206,7 +208,9 @@ python scripts/train_sparse_engram_adapter.py --data-dir ./data --asset-dir ./as
 | `mx2`: `+ Shuffled` 対照群（`tau=0.05, a0=0.80`） | `14 / 100 (14.0%)` | `-0.720` | `0.2042` | `32.4 tok` | 300問中293問（`97.7%`）で完全無発火 |
 | **`mx1`: `+ DS4.1 Engram`（`tau=0.05, a0=0.80`）** | **`18 / 100 (18.0%)`** | **`-0.640`** | **`0.2363`** | **`30.9 tok`** | **相対 `+28.6%`（選択比 `66.0倍`）** |
 
-また、思考予算2,048トークン（Budget-Forced `[/THINK]` 方式・途中切断 `0%`）による `AAII-128` 4分野推論ベンチマークでは、`mx0`（`60/128`）→ Prefill限定の `mx1_pf`（`67/128`、`+7問`）→ 全トークンの `mx1`（`71/128`、`+11問`、Exact McNemar `13勝2敗`、`p = 0.0074`）と推論3分野すべてで単調に向上し、1正答あたり所要時間も `123.5秒 → 116.9秒` へ短縮しました（残る `mx2` 対照群は完走後に追記します）。
+Artificial Analysis Intelligence Index準拠の4分野各32問から成る `AAII-128` 評価（思考予算2,048トークン、Budget-Forced `[/THINK]`・途中切断 `0%`）では、合計正答数が `mx0`（`60/128`）→ Prefill限定注入の `mx1_pf`（`67/128`）→ 全トークン注入の `mx1`（`71/128`、`mx0` 比でExact McNemar `13勝2敗`、`p = 0.0074`）と単調に向上しました。
+分野別では推論3分野（`HLE-Gold-32`・`GPQA-Diamond-32`・`MMLU-ProX-JA-32`）すべてが改善した一方、`AA-Omniscience-32` は `6/32` から `5/32` へ低下しました。
+合計正答数が向上した結果、DGX Spark実測での1正答あたり所要時間も `mx0` の `123.5秒` から `mx1` の `116.9秒` へ短縮しており、現在計測中の `mx2` 対照群は完走後に下表へ追記します。
 
 | 構成（`MXFP4` `AAII-128` Budget-Forced `2048` tok） | `AA-Omniscience-32` | `HLE-Gold-32` | `GPQA-Diamond-32` | `MMLU-ProX-JA-32` | 合計（`128` 問） | 1正答あたり秒 ↓ |
 |---|---:|---:|---:|---:|---:|---:|
@@ -215,7 +219,7 @@ python scripts/train_sparse_engram_adapter.py --data-dir ./data --asset-dir ./as
 | **`mx1`: `+ DS4.1 Engram`（全トークン注入）** | `5 / 32 (15.6%)` | **`14 / 32 (43.8%)`** | **`26 / 32 (81.3%)`** | **`26 / 32 (81.3%)`** | **`71 / 128 (55.5%)`** | **`116.9s`** |
 | `mx2`: `+ Shuffled` 対照群 | *計測中 (Running)* | *計測中 (Running)* | *計測中 (Running)* | *計測中 (Running)* | *計測中 (Running)* | *計測中* |
 
-これら全フェーズの検証ログ・ハイパーパラメータ探索表・問題別NLL・生成トークンID統計は [`results/`](results/) 配下（`wave1/`・`sweeps/`・`iq2_xs/`・`mxfp4_m3/`・`mxfp4_m4_tau03/`・`mxfp4_m4_tau05/`・`mxfp4_aaii_bf/`）に同梱しており、外部ベンチマークの設問本文を再配布せずに第三者監査できます。
+ブリッジ検証・`IQ2_XS`・`MXFP4`・`AAII-128` の各検証ログ・探索表・問題別NLL・生成トークンID統計は [`results/`](results/) 配下の各実験フォルダに同梱しており、外部ベンチマークの設問本文を再配布せずに第三者監査できます。
 
 ## ライセンス
 
