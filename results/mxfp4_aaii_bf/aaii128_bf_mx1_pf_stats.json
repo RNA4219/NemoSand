@@ -1,0 +1,3 @@
+{
+  "arm": "mx1_pf", "n_tasks": 128, "n_forced": 51, "think_budget": 2048, "pf_tps": 788.839, "dc_tps": 20.5621, "mean_gen": 1262.2, "pf_ms": 33261.5, "dc_ms": 7.85721e+06
+}
