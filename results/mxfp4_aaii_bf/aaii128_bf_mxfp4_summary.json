@@ -161,6 +161,60 @@
       "mean_gen": 1262.2,
       "wall_s": 7890.47,
       "sec_per_correct": 117.768
+    },
+    "mx2": {
+      "total": 128,
+      "correct": 64,
+      "accuracy": 0.5,
+      "forced": 58,
+      "by_bench": {
+        "aa_omniscience": {
+          "n": 32,
+          "correct": 6,
+          "incorrect": 19,
+          "abstain": 7,
+          "accuracy": 0.1875,
+          "forced": 11,
+          "mean_gen": 1155.5,
+          "hes": 79,
+          "omniscience_score": -0.4062
+        },
+        "hle_gold": {
+          "n": 32,
+          "correct": 9,
+          "incorrect": 23,
+          "abstain": 0,
+          "accuracy": 0.2812,
+          "forced": 27,
+          "mean_gen": 1933.7,
+          "hes": 82
+        },
+        "gpqa_diamond": {
+          "n": 32,
+          "correct": 26,
+          "incorrect": 6,
+          "abstain": 0,
+          "accuracy": 0.8125,
+          "forced": 14,
+          "mean_gen": 1385.3,
+          "hes": 53
+        },
+        "mmlu_prox_ja": {
+          "n": 32,
+          "correct": 23,
+          "incorrect": 9,
+          "abstain": 0,
+          "accuracy": 0.7188,
+          "forced": 6,
+          "mean_gen": 813.2,
+          "hes": 17
+        }
+      },
+      "pf_tps": 892.794,
+      "dc_tps": 19.4389,
+      "mean_gen": 1321.9,
+      "wall_s": 8733.73,
+      "sec_per_correct": 136.465
     }
   },
   "mcnemar": {
@@ -174,10 +228,25 @@
       "b_only": 7,
       "p_exact": 0.189247
     },
+    "mx1_vs_mx2": {
+      "a_only": 10,
+      "b_only": 3,
+      "p_exact": 0.092285
+    },
+    "mx1_pf_vs_mx2": {
+      "a_only": 10,
+      "b_only": 7,
+      "p_exact": 0.629059
+    },
     "mx1_pf_vs_mx1": {
       "a_only": 5,
       "b_only": 9,
       "p_exact": 0.42395
+    },
+    "mx2_vs_mx0": {
+      "a_only": 5,
+      "b_only": 1,
+      "p_exact": 0.21875
     }
   }
 }

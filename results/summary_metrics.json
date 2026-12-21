@@ -67,15 +67,29 @@
     "losses_vs_base": 1
   },
   "mxfp4_aaii_128_budget_forced_2048": {
-    "status": "in_progress_mx0_mx1_mx1pf_complete",
+    "status": "complete_all_4_arms",
     "mx0_base": {
       "correct": 60,
       "total": 128,
       "accuracy": 0.4688,
       "forced": 58,
       "mean_gen": 1294.73,
+      "hesitations": 219,
       "dc_tps": 22.4351,
       "sec_per_correct": 123.523
+    },
+    "mx2_shuffled_control": {
+      "correct": 64,
+      "total": 128,
+      "accuracy": 0.5000,
+      "forced": 58,
+      "mean_gen": 1321.9,
+      "hesitations": 231,
+      "dc_tps": 19.44,
+      "sec_per_correct": 136.5,
+      "mcnemar_vs_mx0_wins": 5,
+      "mcnemar_vs_mx0_losses": 1,
+      "mcnemar_vs_mx0_p_exact": 0.21875
     },
     "mx1_pf_engram_prefill_only": {
       "correct": 67,
@@ -83,11 +97,15 @@
       "accuracy": 0.5234,
       "forced": 51,
       "mean_gen": 1262.2,
+      "hesitations": 189,
       "dc_tps": 20.5621,
       "sec_per_correct": 117.768,
       "mcnemar_vs_mx0_wins": 14,
       "mcnemar_vs_mx0_losses": 7,
-      "mcnemar_vs_mx0_p_exact": 0.189247
+      "mcnemar_vs_mx0_p_exact": 0.189247,
+      "mcnemar_vs_mx2_wins": 10,
+      "mcnemar_vs_mx2_losses": 7,
+      "mcnemar_vs_mx2_p_exact": 0.6291
     },
     "mx1_engram_all_token": {
       "correct": 71,
@@ -95,11 +113,15 @@
       "accuracy": 0.5547,
       "forced": 52,
       "mean_gen": 1250.56,
+      "hesitations": 193,
       "dc_tps": 19.3613,
       "sec_per_correct": 116.858,
       "mcnemar_vs_mx0_wins": 13,
       "mcnemar_vs_mx0_losses": 2,
-      "mcnemar_vs_mx0_p_exact": 0.007385
+      "mcnemar_vs_mx0_p_exact": 0.007385,
+      "mcnemar_vs_mx2_wins": 10,
+      "mcnemar_vs_mx2_losses": 3,
+      "mcnemar_vs_mx2_p_exact": 0.0923
     }
   }
 }

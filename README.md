@@ -104,14 +104,14 @@ Qualitative rescues include exact multi-token technical nomenclature where unpat
 
 ### 3. `AAII-128` 4-Pillar Reasoning & Knowledge Suite (`MXFP4`, Budget-Forced `2048` tok)
 
-Full 4-arm evaluation on `AAII-128` — a 128-item suite combining 32 items each from four Artificial Analysis Intelligence Index pillars (`AA-Omniscience-32`, `HLE-Gold-32` [*Humanity's Last Exam*], `GPQA-Diamond-32`, and `MMLU-ProX-JA-32`) with `0%` mid-thought truncation via `2048`-token Budget-Forced `[/THINK]`. Total accuracy rises monotonically from **`mx0` Base (`60/128`) $\to$ `mx1_pf` Prefill-Only (`67/128`, `+7`) $\to$ `mx1` All-Token (`71/128`, `+11`, `13W-2L` vs `mx0`, exact McNemar `p = 0.0074`)**, improving all three reasoning benchmarks (`HLE-Gold-32`, `GPQA-Diamond-32`, `MMLU-ProX-JA-32`) while `AA-Omniscience-32` edged from `6/32` to `5/32`, and reducing DGX Spark wall-clock time per correct answer from `mx0`'s `123.5s` to `mx1`'s `116.9s` (`mx2` `SHUFFLED_HASH` control is completing and will be appended):
+Full 4-arm evaluation on `AAII-128` — a 128-item suite combining 32 items each from four Artificial Analysis Intelligence Index pillars (`AA-Omniscience-32`, `HLE-Gold-32` [*Humanity's Last Exam*], `GPQA-Diamond-32`, and `MMLU-ProX-JA-32`) with `0%` mid-thought truncation via `2048`-token Budget-Forced `[/THINK]`. Total accuracy climbs monotonically across all four arms: **`mx0` Base (`60/128`, `46.9%`) $\to$ `mx2` `SHUFFLED_HASH` Control (`64/128`, `50.0%`, `p = 0.2188` vs `mx0`) $\to$ `mx1_pf` Prefill-Only (`67/128`, `52.3%`) $\to$ `mx1` All-Token (`71/128`, `55.5%`, `+8.6 pp`, `13W-2L` vs `mx0`, exact McNemar `p = 0.0074`; `10W-3L` vs `mx2`, `p = 0.0923`)**. While `mx2` (`SHUFFLED_HASH`) increases mean generation length (`1294.7 → 1321.9` tok), hesitation markers (`219 → 231`), and DGX Spark wall-clock time per correct answer (`123.5s → 136.5s`, `+10.5%` slower), `mx1` improves all three reasoning pillars (`HLE-Gold-32` `8→14` [`1.75×`], `GPQA-Diamond-32` `24→26`, `MMLU-ProX-JA-32` `22→26`, while `AA-Omniscience-32` edged from `6→5`), cuts forced cutoffs (`58→52`) and hesitations (`219→193`), and reduces wall-clock time per correct answer to **`116.9s`** (`-5.3%` faster than `mx0`, `-14.4%` faster than `mx2`):
 
-| Configuration (`MXFP4` `AAII-128` Budget-Forced `2048` tok) | `AA-Omniscience-32` | `HLE-Gold-32` | `GPQA-Diamond-32` | `MMLU-ProX-JA-32` | Total (`128` items) | Sec / Correct ↓ |
-|---|---:|---:|---:|---:|---:|---:|
-| `mx0`: `MXFP4` Base (Unpatched) | `6 / 32 (18.8%)` | `8 / 32 (25.0%)` | `24 / 32 (75.0%)` | `22 / 32 (68.8%)` | `60 / 128 (46.9%)` | `123.5s` |
-| `mx1_pf`: `+ DS4.1 Engram` (Prefill-Only) | `5 / 32 (15.6%)` | `12 / 32 (37.5%)` | `25 / 32 (78.1%)` | `25 / 32 (78.1%)` | `67 / 128 (52.3%)` | `117.8s` |
-| **`mx1`: `+ DS4.1 Engram` (All-Token)** | `5 / 32 (15.6%)` | **`14 / 32 (43.8%)`** | **`26 / 32 (81.3%)`** | **`26 / 32 (81.3%)`** | **`71 / 128 (55.5%)`** | **`116.9s`** |
-| `mx2`: `+ Shuffled` Control | *Running* | *Running* | *Running* | *Running* | *Running* | *Running* |
+| Configuration (`MXFP4` `AAII-128` Budget-Forced `2048` tok) | `AA-Omniscience-32` | `HLE-Gold-32` | `GPQA-Diamond-32` | `MMLU-ProX-JA-32` | Total (`128` items) | Mean Gen | Sec / Correct ↓ |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `mx0`: `MXFP4` Base (Unpatched) | `6 / 32 (18.8%)` | `8 / 32 (25.0%)` | `24 / 32 (75.0%)` | `22 / 32 (68.8%)` | `60 / 128 (46.9%)` | `1294.7` | `123.5s` |
+| `mx2`: `+ Shuffled` Control (`0.1%` active) | `6 / 32 (18.8%)` | `9 / 32 (28.1%)` | `26 / 32 (81.3%)` | `23 / 32 (71.9%)` | `64 / 128 (50.0%)` | `1321.9` | `136.5s` |
+| `mx1_pf`: `+ DS4.1 Engram` (Prefill-Only) | `5 / 32 (15.6%)` | `12 / 32 (37.5%)` | `25 / 32 (78.1%)` | `25 / 32 (78.1%)` | `67 / 128 (52.3%)` | `1262.2` | `117.8s` |
+| **`mx1`: `+ DS4.1 Engram` (All-Token)** | `5 / 32 (15.6%)` | **`14 / 32 (43.8%)`** | **`26 / 32 (81.3%)`** | **`26 / 32 (81.3%)`** | **`71 / 128 (55.5%)`** | **`1250.6`** | **`116.9s`** |
 
 ### 4. Bundled Experimental Data (`results/`)
 
@@ -121,7 +121,7 @@ All empirical verification artifacts, validation sweeps, and per-item evaluation
 - [`results/sweeps/`](results/sweeps/): Adapter training summaries and validation NLL/gate-sparsity sweeps across `M2`, `M3` (`IQ2_XS` / `MXFP4`), and `M4-Sparse`.
 - [`results/iq2_xs/`](results/iq2_xs/): 2-bit `IQ2_XS` `WikiText-2` 8k & `AA-Omniscience-300` per-item gold-answer NLL logs across Base / Engram / Shuffled / `MXFP4`.
 - [`results/mxfp4_m3/`](results/mxfp4_m3/), [`results/mxfp4_m4_tau03/`](results/mxfp4_m4_tau03/), [`results/mxfp4_m4_tau05/`](results/mxfp4_m4_tau05/): Full 4-bit `MXFP4` `WikiText-2`, `AA-Omniscience-300` teacher-forced NLL/active-rate TSVs, and `AA-Omniscience-100` direct generation token-ID telemetry (`mx0`, `mx1`, `mx2`).
-- [`results/mxfp4_aaii_bf/`](results/mxfp4_aaii_bf/): `MXFP4` `AAII-128` Budget-Forced (`2048` tok) summary metrics, throughput stats, and per-item generated token-ID logs (`mx0`, `mx1_pf`, `mx1`; `mx2` added upon completion).
+- [`results/mxfp4_aaii_bf/`](results/mxfp4_aaii_bf/): Complete 4-arm `MXFP4` `AAII-128` Budget-Forced (`2048` tok) summary metrics, throughput stats, and per-item generated token-ID logs (`mx0`, `mx2`, `mx1_pf`, `mx1`).
 
 ---
 
@@ -208,16 +208,17 @@ python scripts/train_sparse_engram_adapter.py --data-dir ./data --asset-dir ./as
 | `mx2`: `+ Shuffled` 対照群（`tau=0.05, a0=0.80`） | `14 / 100 (14.0%)` | `-0.720` | `0.2042` | `32.4 tok` | 300問中293問（`97.7%`）で完全無発火 |
 | **`mx1`: `+ DS4.1 Engram`（`tau=0.05, a0=0.80`）** | **`18 / 100 (18.0%)`** | **`-0.640`** | **`0.2363`** | **`30.9 tok`** | **相対 `+28.6%`（選択比 `66.0倍`）** |
 
-Artificial Analysis Intelligence Index準拠の4分野各32問から成る `AAII-128` 評価（思考予算2,048トークン、Budget-Forced `[/THINK]`・途中切断 `0%`）では、合計正答数が `mx0`（`60/128`）→ Prefill限定注入の `mx1_pf`（`67/128`）→ 全トークン注入の `mx1`（`71/128`、`mx0` 比でExact McNemar `13勝2敗`、`p = 0.0074`）と単調に向上しました。
+Artificial Analysis Intelligence Index準拠の4分野各32問から成る `AAII-128` 評価（思考予算2,048トークン・途中切断 `0%`）では、合計正答数が `mx0`（`60/128`）→ `SHUFFLED_HASH` 対照群の `mx2`（`64/128`）→ Prefill限定注入の `mx1_pf`（`67/128`）→ 全トークン注入の `mx1`（`71/128`）と全4群で単調に向上しました。
+Exact McNemar検定でも、`mx2` は `mx0` 比で非有意（`5勝1敗`・`p = 0.2188`）にとどまる一方、`mx1` は `mx0` 比 `13勝2敗`（`p = 0.0074`）の有意な向上を示し、`mx2` に対しても `10勝3敗`（`p = 0.0923`）と上回っています。
 分野別では推論3分野（`HLE-Gold-32`・`GPQA-Diamond-32`・`MMLU-ProX-JA-32`）すべてが改善した一方、`AA-Omniscience-32` は `6/32` から `5/32` へ低下しました。
-合計正答数が向上した結果、DGX Spark実測での1正答あたり所要時間も `mx0` の `123.5秒` から `mx1` の `116.9秒` へ短縮しており、現在計測中の `mx2` 対照群は完走後に下表へ追記します。
+DGX Spark実測での1正答あたり所要時間は、`mx2` 対照群が生成長と迷い語の増加で `mx0` の `123.5秒` から `136.5秒`（`+10.5%`）へ悪化した一方、`mx1` では `116.9秒`（`mx0` 比 `-5.3%`・`mx2` 比 `-14.4%`）へ短縮しています。
 
-| 構成（`MXFP4` `AAII-128` Budget-Forced `2048` tok） | `AA-Omniscience-32` | `HLE-Gold-32` | `GPQA-Diamond-32` | `MMLU-ProX-JA-32` | 合計（`128` 問） | 1正答あたり秒 ↓ |
-|---|---:|---:|---:|---:|---:|---:|
-| `mx0`: `MXFP4` 単体（ベースライン） | `6 / 32 (18.8%)` | `8 / 32 (25.0%)` | `24 / 32 (75.0%)` | `22 / 32 (68.8%)` | `60 / 128 (46.9%)` | `123.5s` |
-| `mx1_pf`: `+ DS4.1 Engram`（Prefill限定注入） | `5 / 32 (15.6%)` | `12 / 32 (37.5%)` | `25 / 32 (78.1%)` | `25 / 32 (78.1%)` | `67 / 128 (52.3%)` | `117.8s` |
-| **`mx1`: `+ DS4.1 Engram`（全トークン注入）** | `5 / 32 (15.6%)` | **`14 / 32 (43.8%)`** | **`26 / 32 (81.3%)`** | **`26 / 32 (81.3%)`** | **`71 / 128 (55.5%)`** | **`116.9s`** |
-| `mx2`: `+ Shuffled` 対照群 | *計測中 (Running)* | *計測中 (Running)* | *計測中 (Running)* | *計測中 (Running)* | *計測中 (Running)* | *計測中* |
+| 構成（`MXFP4` `AAII-128` Budget-Forced `2048` tok） | `AA-Omniscience-32` | `HLE-Gold-32` | `GPQA-Diamond-32` | `MMLU-ProX-JA-32` | 合計（`128` 問） | 平均生成長 | 1正答あたり秒 ↓ |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `mx0`: `MXFP4` 単体（ベースライン） | `6 / 32 (18.8%)` | `8 / 32 (25.0%)` | `24 / 32 (75.0%)` | `22 / 32 (68.8%)` | `60 / 128 (46.9%)` | `1294.7` | `123.5s` |
+| `mx2`: `+ Shuffled` 対照群（発火 `0.1%`） | `6 / 32 (18.8%)` | `9 / 32 (28.1%)` | `26 / 32 (81.3%)` | `23 / 32 (71.9%)` | `64 / 128 (50.0%)` | `1321.9` | `136.5s` |
+| `mx1_pf`: `+ DS4.1 Engram`（Prefill限定注入） | `5 / 32 (15.6%)` | `12 / 32 (37.5%)` | `25 / 32 (78.1%)` | `25 / 32 (78.1%)` | `67 / 128 (52.3%)` | `1262.2` | `117.8s` |
+| **`mx1`: `+ DS4.1 Engram`（全トークン注入）** | `5 / 32 (15.6%)` | **`14 / 32 (43.8%)`** | **`26 / 32 (81.3%)`** | **`26 / 32 (81.3%)`** | **`71 / 128 (55.5%)`** | **`1250.6`** | **`116.9s`** |
 
 ブリッジ検証・`IQ2_XS`・`MXFP4`・`AAII-128` の各検証ログ・探索表・問題別NLL・生成トークンID統計は [`results/`](results/) 配下の各実験フォルダに同梱しており、外部ベンチマークの設問本文を再配布せずに第三者監査できます。
 
