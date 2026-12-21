@@ -59,12 +59,26 @@ nemosand inspect-q8 \
   --data-offset 192 --num-rows 768022850 --row-id 123456 --pretty
 ```
 
-To wire the sidecar runtime into `llama.cpp` (`b13522`) and train a folded `M4-Sparse` adapter:
+To wire the sidecar runtime into `llama.cpp` (`b13522`), launch a persistent `NemoSand` OpenAI-compatible server using the pre-trained `M4-Sparse` adapter from [GitHub Releases (`v0.1.0`)](https://github.com/RNA4219/NemoSand/releases/tag/v0.1.0) (no retraining needed), or retrain an adapter from scratch:
 
 ```bash
+# 1. Apply patches to llama.cpp (b13522) and build llama-server
 git -C /path/to/llama.cpp apply /path/to/NemoSand/patches/llama_cpp_b13522/llama.h.diff
 git -C /path/to/llama.cpp apply /path/to/NemoSand/patches/llama_cpp_b13522/nemochonk.cpp.diff
 
+# 2. Extract the pre-trained M4-Sparse adapter bundle (~145 MB) from Releases v0.1.0 and launch llama-server
+tar -xzf nemosand-m4-sparse-adapter-v0.1.0.tar.gz
+LLAMA_SERVER_BIN=/path/to/llama.cpp/build/bin/llama-server \
+NEMOSAND_MODEL=/path/to/NemoChonk-Nano-95B-A7B-Preview-MXFP4.gguf \
+NEMOSAND_ENGRAM_FILE=/path/to/DeepSeek-V4.1-Flash-1214-engram-Q8_0.gguf_file \
+NEMOSAND_DONOR_GGUF=/path/to/DeepSeek-V4.1-Flash-1214-00001-of-00006.gguf \
+NEMOSAND_ADAPTER_DIR=./nemosand-m4-sparse-adapter-v0.1.0 \
+  bash deploy/run_nemosand_server.sh
+
+# Optional: install as a persistent systemd user daemon (edit placeholder paths first)
+cp deploy/nemosand.service.example ~/.config/systemd/user/nemosand.service
+
+# Optional: train a new M4-Sparse adapter from scratch
 python scripts/train_sparse_engram_adapter.py \
   --data-dir ./data --asset-dir ./assets --out-dir ./adapters_out
 ```
@@ -174,14 +188,26 @@ nemosand audit-results --results-dir results --pretty
 nemosand inspect-q8 --file DeepSeek-V4.1-Flash-1214-engram-Q8_0.gguf_file --data-offset 192 --num-rows 768022850 --row-id 123456 --pretty
 ```
 
-実モデルの推論へ組み込む場合は、`llama.cpp`（`b13522`）に `patches/llama_cpp_b13522/` 配下の2つの差分を適用してビルドし、`scripts/train_sparse_engram_adapter.py` で畳み込み済みのアダプタバイナリを生成します。
+実モデルの推論や常駐サーバへ組み込む場合は、`llama.cpp`（`b13522`）へ `patches/llama_cpp_b13522/` の2差分を適用してビルドした上で、[GitHub Releases（`v0.1.0`）](https://github.com/RNA4219/NemoSand/releases/tag/v0.1.0) の学習済み `M4-Sparse` アダプタと `deploy/` 配下の起動スクリプトまたは `systemd` 雛形を使用します（再学習する場合は `scripts/train_sparse_engram_adapter.py` を実行します）。
 
 ```bash
-# llama.cpp (b13522) へのサイドカーパッチ適用
+# 1. llama.cpp (b13522) へのサイドカーパッチ適用（NEMOSAND_ENGRAM_AUTO=1 対応）
 git -C /path/to/llama.cpp apply /path/to/NemoSand/patches/llama_cpp_b13522/llama.h.diff
 git -C /path/to/llama.cpp apply /path/to/NemoSand/patches/llama_cpp_b13522/nemochonk.cpp.diff
 
-# M4-Sparse アダプタの学習と単一行列への畳み込み
+# 2. GitHub Releases (v0.1.0) の学習済み M4-Sparse アダプタ（約145 MB）を展開してサーバ起動
+tar -xzf nemosand-m4-sparse-adapter-v0.1.0.tar.gz
+LLAMA_SERVER_BIN=/path/to/llama.cpp/build/bin/llama-server \
+NEMOSAND_MODEL=/path/to/NemoChonk-Nano-95B-A7B-Preview-MXFP4.gguf \
+NEMOSAND_ENGRAM_FILE=/path/to/DeepSeek-V4.1-Flash-1214-engram-Q8_0.gguf_file \
+NEMOSAND_DONOR_GGUF=/path/to/DeepSeek-V4.1-Flash-1214-00001-of-00006.gguf \
+NEMOSAND_ADAPTER_DIR=./nemosand-m4-sparse-adapter-v0.1.0 \
+  bash deploy/run_nemosand_server.sh
+
+# 任意: systemd ユーザーサービスとして常駐化（雛形内のパスを環境に合わせて置換）
+cp deploy/nemosand.service.example ~/.config/systemd/user/nemosand.service
+
+# 任意: M4-Sparse アダプタをゼロから再学習する場合
 python scripts/train_sparse_engram_adapter.py --data-dir ./data --asset-dir ./assets --out-dir ./adapters_out
 ```
 

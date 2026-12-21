@@ -218,3 +218,18 @@ def test_zero_private_leaks_across_repository() -> None:
             m = pat.search(txt)
             assert m is None, f"Forbidden leak {pat.pattern!r} found in {path.relative_to(REPO_ROOT)}: {m.group(0)!r}"
     assert checked >= 8
+
+
+def test_deploy_templates_and_auto_init_patch_contract() -> None:
+    svc = (REPO_ROOT / "deploy" / "nemosand.service.example").read_text(encoding="utf-8")
+    sh = (REPO_ROOT / "deploy" / "run_nemosand_server.sh").read_text(encoding="utf-8")
+    diff = (REPO_ROOT / "patches" / "llama_cpp_b13522" / "nemochonk.cpp.diff").read_text(encoding="utf-8")
+
+    for text in (svc, sh, diff):
+        assert "NEMOSAND_ENGRAM_AUTO" in text
+        assert "NEMOSAND_KV_BIN" in text
+        assert "NEMOSAND_GATE_BIN" in text
+    assert "NEMOSAND_ALPHA0=0.80" in svc
+    assert "NEMOSAND_TAU0=0.05" in svc
+    assert "NEMOSAND_SMASK=0,0,1" in svc
+    assert "nc_engram_maybe_auto_init" in diff

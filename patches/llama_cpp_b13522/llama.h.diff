@@ -1,6 +1,8 @@
---- a/include/llama.h	2026-12-20 15:57:14.011182989 +0000
-+++ b/include/llama.h	2026-12-20 21:04:57.409082021 +0000
-@@ -1780,6 +1780,57 @@
+diff --git a/include/llama.h b/include/llama.h
+index a827f52..b956019 100644
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -1780,6 +1780,57 @@ extern "C" {
              ggml_opt_epoch_callback   callback_train,
              ggml_opt_epoch_callback   callback_eval);
  

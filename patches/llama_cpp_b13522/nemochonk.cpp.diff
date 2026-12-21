@@ -1,6 +1,8 @@
---- a/src/models/nemochonk.cpp	2026-12-20 15:57:14.014402800 +0000
-+++ b/src/models/nemochonk.cpp	2026-12-20 21:04:57.409497362 +0000
-@@ -2,6 +2,737 @@
+diff --git a/src/models/nemochonk.cpp b/src/models/nemochonk.cpp
+index de7b9fa..8298d8d 100644
+--- a/src/models/nemochonk.cpp
++++ b/src/models/nemochonk.cpp
+@@ -2,6 +2,814 @@
  #include "llama-memory-hybrid-idx.h"
  #include "llama-memory-recurrent.h"
  
@@ -297,6 +299,9 @@
 +            const llama_token tok = is_embd ? -1 : ubatch->token[i];
 +            for (int s = 0; s < ubatch->n_seq_id[i]; ++s) {
 +                auto & hist = st.history[ubatch->seq_id[i][s]];
++                if (pos == 0) {
++                    hist.clear();
++                }
 +                if (hist.size() <= (size_t) pos) {
 +                    hist.resize((size_t) pos + 1, -1);
 +                }
@@ -733,15 +738,90 @@
 +    st.graph_gen++;
 +}
 +
-+} // extern "C" 
++} // extern "C"
++
++static void nc_engram_maybe_auto_init() {
++    static std::once_flag once;
++    std::call_once(once, []() {
++        const char * auto_env = std::getenv("NEMOSAND_ENGRAM_AUTO");
++        if (!auto_env || !auto_env[0] || std::strcmp(auto_env, "0") == 0) {
++            return;
++        }
++        if (nc_eng().initialized) {
++            return;
++        }
++        const char * engram_path = std::getenv("NEMOSAND_ENGRAM_FILE");
++        const char * donor_path  = std::getenv("NEMOSAND_DONOR_GGUF");
++        const char * meta_path   = std::getenv("NEMOSAND_META_JSON");
++        const char * tmap_path   = std::getenv("NEMOSAND_TOKEN_MAP");
++        const char * kv_path     = std::getenv("NEMOSAND_KV_BIN");
++        const char * gate_path   = std::getenv("NEMOSAND_GATE_BIN");
++        if (!engram_path || !donor_path || !meta_path || !tmap_path || !kv_path || !gate_path) {
++            fprintf(stderr, "nemochonk_engram: NEMOSAND_ENGRAM_AUTO=1 set but required NEMOSAND_* env paths missing\n");
++            return;
++        }
++        llama_nemochonk_engram_config ec = {};
++        ec.engram_gguf_path   = engram_path;
++        ec.ds_vocab_gguf_path = donor_path;
++        ec.meta_json_path     = meta_path;
++        ec.token_map_bin_path = tmap_path;
++        ec.window_tokens      = std::getenv("NEMOSAND_WINDOW") ? std::atoi(std::getenv("NEMOSAND_WINDOW")) : 8;
++        ec.mode               = 0;
++        ec.shuffle_seed       = 0;
++        if (llama_nemochonk_engram_init(&ec) != 0) {
++            fprintf(stderr, "nemochonk_engram: auto-init failed\n");
++            return;
++        }
++        auto read_bin = [](const char * path, std::vector<uint8_t> & out) -> bool {
++            std::ifstream f(path, std::ios::binary | std::ios::ate);
++            if (!f) return false;
++            auto sz = f.tellg();
++            if (sz <= 0) return false;
++            out.resize((size_t) sz);
++            f.seekg(0);
++            return (bool) f.read(reinterpret_cast<char *>(out.data()), sz);
++        };
++        std::vector<uint8_t> kv_buf, gt_buf;
++        if (!read_bin(kv_path, kv_buf) || !read_bin(gate_path, gt_buf)) {
++            fprintf(stderr, "nemochonk_engram: failed reading kv/gate adapter bins\n");
++            llama_nemochonk_engram_free();
++            return;
++        }
++        if (llama_nemochonk_engram_set_weights(0, kv_buf.data(), kv_buf.size(),
++                reinterpret_cast<const float *>(gt_buf.data()), gt_buf.size()) != 0) {
++            fprintf(stderr, "nemochonk_engram: failed uploading slot0 adapter weights\n");
++            llama_nemochonk_engram_free();
++            return;
++        }
++        const float a0 = std::getenv("NEMOSAND_ALPHA0") ? std::strtof(std::getenv("NEMOSAND_ALPHA0"), nullptr) : 0.80f;
++        const float a1 = std::getenv("NEMOSAND_ALPHA1") ? std::strtof(std::getenv("NEMOSAND_ALPHA1"), nullptr) : 0.00f;
++        const float t0 = std::getenv("NEMOSAND_TAU0")   ? std::strtof(std::getenv("NEMOSAND_TAU0"),   nullptr) : 0.05f;
++        const float t1 = std::getenv("NEMOSAND_TAU1")   ? std::strtof(std::getenv("NEMOSAND_TAU1"),   nullptr) : 0.00f;
++        float sm0 = 0.0f, sm1 = 0.0f, sm2 = 1.0f;
++        if (const char * sm = std::getenv("NEMOSAND_SMASK")) {
++            std::sscanf(sm, "%f,%f,%f", &sm0, &sm1, &sm2);
++        }
++        const bool pf_only = std::getenv("NEMOSAND_PREFILL_ONLY") && std::strcmp(std::getenv("NEMOSAND_PREFILL_ONLY"), "1") == 0;
++        llama_nemochonk_engram_set_alpha(a0, a1);
++        llama_nemochonk_engram_set_gate_tau(t0, t1);
++        llama_nemochonk_engram_set_stream_mask(sm0, sm1, sm2);
++        llama_nemochonk_engram_set_prefill_only(pf_only);
++        llama_nemochonk_engram_set_enabled(true);
++        fprintf(stderr,
++            "nemochonk_engram: auto-initialized NemoSand M4-Sparse (alpha=[%.2f,%.2f] tau=[%.3f,%.3f] smask=[%.1f,%.1f,%.1f] prefill_only=%d)\n",
++            a0, a1, t0, t1, sm0, sm1, sm2, pf_only ? 1 : 0);
++    });
++}
++ 
 +
  void llama_model_nemochonk::load_arch_hparams(llama_model_loader & ml) {
      ml.get_key(LLM_KV_ATTENTION_LAYERNORM_RMS_EPS,  hparams.f_norm_rms_eps);
      ml.get_key(LLM_KV_ATTENTION_LAYERNORM_EPS,      hparams.f_norm_eps);
-@@ -249,7 +980,75 @@
+@@ -249,7 +1057,76 @@ ggml_tensor * llama_model_nemochonk::graph::build_trunk(llm_graph_input_mem_hybr
          streams = ggml_add(ctx0, build_lora_mm(mix, streams), build_lora_mm(w, u));
      };
  
++    nc_engram_maybe_auto_init();
 +    nc_engram_state & eng = nc_eng();
 +    const bool use_engram = eng.initialized && eng.enabled && eng.buf_w != nullptr;
 +    ggml_tensor * inp_engram_rows[NC_ENG_N_SLOTS] = { nullptr, nullptr };

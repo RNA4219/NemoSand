@@ -1,0 +1,38 @@
+[Unit]
+Description=NemoSand (NemoChonk-Nano-95B MXFP4 + DeepSeek-V4.1 196.6B Engram M4-Sparse)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/path/to/NemoSand
+Environment=LD_LIBRARY_PATH=/path/to/llama.cpp/build/bin
+Environment=NEMOSAND_ENGRAM_AUTO=1
+Environment=NEMOSAND_ENGRAM_FILE=/path/to/DeepSeek-V4.1-Flash-1214-engram-Q8_0.gguf_file
+Environment=NEMOSAND_DONOR_GGUF=/path/to/DeepSeek-V4.1-Flash-1214-00001-of-00006.gguf
+Environment=NEMOSAND_META_JSON=/path/to/nemosand-m4-sparse-adapter-v0.1.0/ds41_engram_meta.json
+Environment=NEMOSAND_TOKEN_MAP=/path/to/nemosand-m4-sparse-adapter-v0.1.0/ds41_token_map.bin
+Environment=NEMOSAND_KV_BIN=/path/to/nemosand-m4-sparse-adapter-v0.1.0/adapter_m4mx_slot0_kv_f16.bin
+Environment=NEMOSAND_GATE_BIN=/path/to/nemosand-m4-sparse-adapter-v0.1.0/adapter_m4mx_slot0_gate_f32.bin
+Environment=NEMOSAND_ALPHA0=0.80
+Environment=NEMOSAND_ALPHA1=0.00
+Environment=NEMOSAND_TAU0=0.05
+Environment=NEMOSAND_TAU1=0.00
+Environment=NEMOSAND_SMASK=0,0,1
+Environment=NEMOSAND_PREFILL_ONLY=0
+Environment=NEMOSAND_WINDOW=8
+ExecStart=/path/to/llama.cpp/build/bin/llama-server \
+  -m /path/to/NemoChonk-Nano-95B-A7B-Preview-MXFP4.gguf \
+  -a NemoSand \
+  --api-key local \
+  -ngl 99 -fit off -fa on \
+  -ctk q8_0 -ctv q8_0 \
+  -c 262144 -np 2 -b 2048 -ub 1024 \
+  -t 10 -tb 20 \
+  --jinja --metrics \
+  --host 127.0.0.1 --port 18085
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target
