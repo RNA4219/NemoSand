@@ -24,7 +24,14 @@
 - **`llama.cpp` Sidecar Runtime (`b13522`)**: Read-only `mmap` + batched `MADV_WILLNEED` NVMe readahead (`11.0×` cold speedup, `159.1 μs/tok` cold / `25.3 μs/tok` warm), `Q8_0` sidecar weights (`153 MiB` VRAM), and verified bit-exact baseline parity (`MAX_DELTA_LOGIT = 0.0000000` at `alpha = 0`).
 - **Causal Negative-Control Verification (`SHUFFLED_HASH`)**: Deterministic SplitMix64 within-bucket row scrambling isolates genuine 196.6B factual retrieval from generic residual perturbation.
 
-> **Scope Note**: This repository provides the portable Python package/CLI (`nemosand` / `engram-graft`), adapter training script, `llama.cpp` C++ patches, and empirical verification datasets (`results/`). Donor/recipient GGUF model checkpoints and third-party benchmark prompt corpora are downloaded separately from their official sources.
+> **Scope Note**: This repository provides the portable Python package/CLI (`nemosand` / `engram-graft`), adapter training script, `llama.cpp` C++ patches, and empirical verification datasets (`results/`). The donor and recipient model checkpoints used in our experiments and server deployment are downloaded from the following Hugging Face repositories:
+
+| Role / Env Var | Model Checkpoint / File Used | Hugging Face Source |
+|---|---|---|
+| Recipient Backbone (4-bit `MXFP4`, `NEMOSAND_MODEL`) | `NemoChonk-Nano-95B-A7B-Preview-MXFP4.gguf` (base weights & `tekken.json`) | [`ggml-org/NemoChonk-Nano-95B-A7B-Preview-GGUF`](https://huggingface.co/ggml-org/NemoChonk-Nano-95B-A7B-Preview-GGUF) / [`mistralai/NemoChonk-Nano-95B-A7B-Preview`](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview) |
+| Recipient Backbone (2-bit `IQ2_XS` gap-closure eval) | `NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ2_XS.gguf` | [`Xylolabs/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF`](https://huggingface.co/Xylolabs/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF) |
+| Donor 196.6B Engram (`NEMOSAND_ENGRAM_FILE`) | `engram/DeepSeek-V4.1-Flash-1214-engram-Q8_0.gguf_file` (`208.9 GB`) | [`unsloth/DeepSeek-V4.1-Flash-1214-GGUF`](https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF/blob/main/engram/DeepSeek-V4.1-Flash-1214-engram-Q8_0.gguf_file) (base: [`deepseek-ai/DeepSeek-V4.1-Flash-1214`](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214)) |
+| Donor Vocab Header (`NEMOSAND_DONOR_GGUF`) | Any `DeepSeek-V4.1-Flash-1214` GGUF shard 1 (`vocab_only` load) | [`unsloth/DeepSeek-V4.1-Flash-1214-GGUF`](https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF) / [`AtomicChat/DeepSeek-V4.1-Flash-1214-GSQ-RCO-GGUF`](https://huggingface.co/AtomicChat/DeepSeek-V4.1-Flash-1214-GSQ-RCO-GGUF) |
 
 ---
 
@@ -151,7 +158,14 @@ Released under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) (`SPDX-License
 208.9 GBのドナーGGUFや95Bバックボーンの重みを1バイトも書き換えず、GPU側の追加VRAMを153 MiBに抑えたまま、ホスト側のメモリマップ参照だけで長尾の事実知識を補強できます。
 この構成はバックボーンの約1〜2倍の条件付き記憶が最適とするLongCatのEngramスケーリング論文に基づき、95Bの `NemoChonk-Nano` へ `2.07倍` の `DeepSeek-V4.1` 196.6B Engramを組み合わせています。
 冒頭の図はMistral系 `NemoChonk` の茶トラ猫・`DeepSeek` のクジラ・`LongCat` の長い胴体を掛け合わせたモチーフです。
-なお、本リポジトリはブリッジ実装・アダプタ学習コード・`llama.cpp` パッチ・検証結果を提供するものであり、ドナーおよびバックボーンのGGUF重み本体はHugging Faceの各公式配布元から取得します。
+なお、本リポジトリはブリッジ実装・アダプタ学習コード・`llama.cpp` パッチ・検証結果を提供するものであり、実験および推論で使用したドナーとバックボーンの各モデル重みは次のHugging Faceリポジトリから取得します。
+
+| 役割 / 環境変数 | 使用モデル・対象ファイル | Hugging Face 配布元 |
+|---|---|---|
+| バックボーン（4bit `MXFP4`・`NEMOSAND_MODEL`） | `NemoChonk-Nano-95B-A7B-Preview-MXFP4.gguf`（原典重み・`tekken.json`） | [`ggml-org/NemoChonk-Nano-95B-A7B-Preview-GGUF`](https://huggingface.co/ggml-org/NemoChonk-Nano-95B-A7B-Preview-GGUF) / [`mistralai/NemoChonk-Nano-95B-A7B-Preview`](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview) |
+| バックボーン（2bit `IQ2_XS` 検証用） | `NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ2_XS.gguf` | [`Xylolabs/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF`](https://huggingface.co/Xylolabs/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF) |
+| ドナー 196.6B Engram（`NEMOSAND_ENGRAM_FILE`） | `engram/DeepSeek-V4.1-Flash-1214-engram-Q8_0.gguf_file`（`208.9 GB`） | [`unsloth/DeepSeek-V4.1-Flash-1214-GGUF`](https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF/blob/main/engram/DeepSeek-V4.1-Flash-1214-engram-Q8_0.gguf_file)（原典: [`deepseek-ai/DeepSeek-V4.1-Flash-1214`](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214)） |
+| ドナー語彙ヘッダ参照（`NEMOSAND_DONOR_GGUF`） | `DeepSeek-V4.1-Flash-1214` 任意のGGUF先頭シャード（`vocab_only` 読込） | [`unsloth/DeepSeek-V4.1-Flash-1214-GGUF`](https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF) / [`AtomicChat/DeepSeek-V4.1-Flash-1214-GSQ-RCO-GGUF`](https://huggingface.co/AtomicChat/DeepSeek-V4.1-Flash-1214-GSQ-RCO-GGUF) |
 
 ## 何ができるか
 
@@ -237,7 +251,7 @@ python scripts/train_sparse_engram_adapter.py --data-dir ./data --asset-dir ./as
 Artificial Analysis Intelligence Index準拠の4分野各32問から成る `AAII-128` 評価（思考予算2,048トークン・途中切断 `0%`）では、合計正答数が `mx0`（`60/128`）→ `SHUFFLED_HASH` 対照群の `mx2`（`64/128`）→ Prefill限定注入の `mx1_pf`（`67/128`）→ 全トークン注入の `mx1`（`71/128`）と全4群で単調に向上しました。
 Exact McNemar検定でも、`mx2` は `mx0` 比で非有意（`5勝1敗`・`p = 0.2188`）にとどまる一方、`mx1` は `mx0` 比 `13勝2敗`（`p = 0.0074`）の有意な向上を示し、`mx2` に対しても `10勝3敗`（`p = 0.0923`）と上回っています。
 分野別では推論3分野（`HLE-Gold-32`・`GPQA-Diamond-32`・`MMLU-ProX-JA-32`）すべてが改善した一方、`AA-Omniscience-32` は `6/32` から `5/32` へ低下しました。
-DGX Spark実測での1正答あたり所要時間は、`mx2` 対照群が生成長と迷い語の増加で `mx0` の `123.5秒` から `136.5秒`（`+10.5%`）へ悪化した一方、`mx1` では `116.9秒`（`mx0` 比 `-5.3%`・`mx2` 比 `-14.4%`）へ短縮しています。
+DGX Spark実測での1正答あたり所要時間は、`mx2` 対照群が生成長と言い淀み語（`Wait`・`Actually` 等）の増加で `mx0` の `123.5秒` から `136.5秒`（`+10.5%`）へ悪化した一方、`mx1` では `116.9秒`（`mx0` 比 `-5.3%`・`mx2` 比 `-14.4%`）へ短縮しています。
 
 | 構成（`MXFP4` `AAII-128` Budget-Forced `2048` tok） | `AA-Omniscience-32` | `HLE-Gold-32` | `GPQA-Diamond-32` | `MMLU-ProX-JA-32` | 合計（`128` 問） | 平均生成長 | 1正答あたり秒 ↓ |
 |---|---:|---:|---:|---:|---:|---:|---:|
