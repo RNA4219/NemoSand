@@ -6,6 +6,8 @@
 /.coverage
 /engram-graft
 /engram-graft.exe
+/nemosand
+/nemosand.exe
 
 # Python bytecode & virtualenvs
 __pycache__/

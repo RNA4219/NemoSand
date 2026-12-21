@@ -143,6 +143,7 @@ All empirical verification artifacts, validation sweeps, and per-item evaluation
 - [`results/iq2_xs/`](results/iq2_xs/): 2-bit `IQ2_XS` `WikiText-2` 8k & `AA-Omniscience-300` per-item gold-answer NLL logs across Base / Engram / Shuffled / `MXFP4`.
 - [`results/mxfp4_m3/`](results/mxfp4_m3/), [`results/mxfp4_m4_tau03/`](results/mxfp4_m4_tau03/), [`results/mxfp4_m4_tau05/`](results/mxfp4_m4_tau05/): Full 4-bit `MXFP4` `WikiText-2`, `AA-Omniscience-300` teacher-forced NLL/active-rate TSVs, and `AA-Omniscience-100` direct generation token-ID telemetry (`mx0`, `mx1`, `mx2`).
 - [`results/mxfp4_aaii_bf/`](results/mxfp4_aaii_bf/): Complete 4-arm `MXFP4` `AAII-128` Budget-Forced (`2048` tok) summary metrics, throughput stats, and per-item generated token-ID logs (`mx0`, `mx2`, `mx1_pf`, `mx1`).
+- [`results/v02_ablation/`](results/v02_ablation/): `v0.2.0` kernel & selective-risk telemetry — disabled-slot I/O & matmul short-circuit + `131,072`-row (`128 MiB`) FP32 Hot-Row RAM cache (`MAX_DELTA_LOGIT = 0.0`, warm row fetch `1462.19 → 18.23 μs/tok` [`80.2×` speedup], `20.34–20.82 tok/s` sustained decode on DGX Spark with `FP16` KV cache), dual Strict/Semantic Risk-Coverage audit confirming identical `12/32 (37.5%)` semantic abstention across `mx0`, `mx1_pf`, and `mx1`, and the `M5-KL` / 3-phase `[THINK]` ablation (`-0.0505 nats/tok` continuous NLL gain and `78/128 [60.9%]` union with `mx1`, while `65/128` standalone confirms why unattenuated `71/128` `M4-Sparse` All-Token remains the production default).
 
 ---
 
@@ -261,6 +262,9 @@ DGX Spark実測での1正答あたり所要時間は、`mx2` 対照群が生成�
 | **`mx1`: `+ DS4.1 Engram`（全トークン注入）** | `5 / 32 (15.6%)` | **`14 / 32 (43.8%)`** | **`26 / 32 (81.3%)`** | **`26 / 32 (81.3%)`** | **`71 / 128 (55.5%)`** | **`1250.6`** | **`116.9s`** |
 
 ブリッジ検証・`IQ2_XS`・`MXFP4`・`AAII-128` の各検証ログ・探索表・問題別NLL・生成トークンID統計は [`results/`](results/) 配下の各実験フォルダに同梱しており、外部ベンチマークの設問本文を再配布せずに第三者監査できます。
+`v0.2.0` では無効スロットのI/O・行列積短絡と131,072行（128 MiB）のFP32 Hot-Rowキャッシュを追加し、出力ロジットの完全一致（最大差 `0.0`）を保ったままDGX Spark実測でウォーム時の行取得を `1462.19 μs/tok` から `18.23 μs/tok`（`80.2倍`）へ高速化し、`FP16` KVキャッシュ条件でも `20.34〜20.82 tok/s` のデコード速度を達成しました。
+また、文章表現による辞退も含めた棄権再評価（[`results/v02_ablation/`](results/v02_ablation/)）により、`AA-Omniscience-32` の実質棄権数が `mx0`・`mx1_pf`・`mx1` すべてで `12/32`（`37.5%`）と同一であることも確認しました。
+あわせて、`[THINK]` 区間の注入減衰と `Layer 1` 局所共分散Wiener縮小を組み合わせた比較実験では連続NLL改善（最大 `-0.0505 nats/tok`）と `mx1` との和集合 `78/128`（`60.9%`）が得られた一方、思考途中の専門語参照と主幹（`Stream 2`）を後段の出力層まで通過する直交記憶成分が減衰して単独正答数が `65/128` にとどまったため、本番既定には `71/128` の `M4-Sparse` 全トークン注入を維持しています。
 
 ## ライセンス
 

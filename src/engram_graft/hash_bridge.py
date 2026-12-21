@@ -85,7 +85,13 @@ def compute_engram_row_ids(
 
 
 class CausalCrossTokenizerBridge:
-    """Strictly causal UTF-8 byte-suffix bridge from recipient tokens to donor N-gram row IDs."""
+    """Strictly causal UTF-8 byte-suffix bridge from recipient tokens to donor N-gram row IDs.
+
+    Supports three think_bridge_mode behaviors across [THINK] / [/THINK] reasoning tags:
+      - 0: Hard window reset at all control tokens (v0.1.0 baseline).
+      - 1: Newline-transparent bridge across think_open_id / think_close_id / inst_close_id.
+      - 2: Prompt-anchored post-[/THINK] bridge (jumps over [THINK]...[/THINK] to trailing prompt tokens).
+    """
 
     def __init__(
         self,
@@ -94,13 +100,51 @@ class CausalCrossTokenizerBridge:
         recipient_is_control: Callable[[int], bool],
         donor_encode_utf8: Callable[[bytes], Sequence[int]],
         window_tokens: int = 8,
+        think_bridge_mode: int = 0,
+        think_open_id: int = 34,
+        think_close_id: int = 35,
+        inst_close_id: int = 4,
+        turn_boundary_ids: Sequence[int] = (1, 2, 3, 7, 17),
     ) -> None:
         if window_tokens < 1:
             raise ValueError("window_tokens must be >= 1")
+        if think_bridge_mode not in (0, 1, 2):
+            raise ValueError("think_bridge_mode must be 0, 1, or 2")
         self._decode_piece = recipient_decode_piece
         self._is_control = recipient_is_control
         self._donor_encode = donor_encode_utf8
         self.window_tokens = window_tokens
+        self.think_bridge_mode = think_bridge_mode
+        self.think_open_id = think_open_id
+        self.think_close_id = think_close_id
+        self.inst_close_id = inst_close_id
+        self.turn_boundary_ids = frozenset(turn_boundary_ids)
+
+    def classify_token_phase(self, recipient_prefix: Sequence[int], pos: int) -> tuple[int, int, int]:
+        """Classify causal token phase: (phase, think_open_pos, think_close_pos).
+
+        phase: 0 = Prompt/Prefill, 1 = Inside [THINK], 2 = Post-[/THINK] Answer.
+        """
+        phase = 0
+        think_open_pos = -1
+        think_close_pos = -1
+        for k in range(pos - 1, -1, -1):
+            tk = recipient_prefix[k]
+            if tk == self.think_close_id:
+                if think_close_pos < 0:
+                    think_close_pos = k
+                if phase == 0:
+                    phase = 2
+                if self.think_bridge_mode != 2:
+                    break
+            elif tk == self.think_open_id:
+                think_open_pos = k
+                if phase == 0:
+                    phase = 1
+                break
+            elif tk in self.turn_boundary_ids:
+                break
+        return phase, think_open_pos, think_close_pos
 
     def donor_suffix_ids(self, recipient_prefix: Sequence[int], pos: int) -> tuple[bool, list[int]]:
         """Return (is_dead, donor_ids_for_trailing_window) using ONLY recipient_prefix[:pos+1]."""
@@ -110,15 +154,70 @@ class CausalCrossTokenizerBridge:
         if self._is_control(cur_tok):
             return True, []
 
-        start = max(0, pos - (self.window_tokens - 1))
-        for k in range(pos, start - 1, -1):
-            if self._is_control(recipient_prefix[k]):
-                start = k + 1
-                break
-        if start > pos:
-            return True, []
+        if self.think_bridge_mode == 0:
+            start = max(0, pos - (self.window_tokens - 1))
+            for k in range(pos, start - 1, -1):
+                if self._is_control(recipient_prefix[k]):
+                    start = k + 1
+                    break
+            if start > pos:
+                return True, []
+            raw = b"".join(self._decode_piece(recipient_prefix[k]) for k in range(start, pos + 1))
+            if not raw:
+                return True, []
+            return False, list(self._donor_encode(raw))
 
-        raw = b"".join(self._decode_piece(recipient_prefix[k]) for k in range(start, pos + 1))
+        transparent = {self.think_open_id, self.think_close_id, self.inst_close_id}
+        phase, think_open_pos, think_close_pos = self.classify_token_phase(recipient_prefix, pos)
+
+        # Mode 2 in Phase 2: jump directly across [THINK]...[/THINK] to prompt suffix before [/INST][THINK]
+        if self.think_bridge_mode == 2 and phase == 2 and think_close_pos >= 0:
+            ans_pieces: list[bytes] = []
+            for k in range(pos, think_close_pos, -1):
+                tk = recipient_prefix[k]
+                if self._is_control(tk):
+                    break
+                ans_pieces.append(self._decode_piece(tk))
+                if len(ans_pieces) >= self.window_tokens:
+                    break
+            ans_pieces.reverse()
+            rem = self.window_tokens - len(ans_pieces)
+            prompt_pieces: list[bytes] = []
+            if rem > 0 and think_open_pos > 0:
+                p_idx = think_open_pos - 1
+                while p_idx >= 0 and recipient_prefix[p_idx] == self.inst_close_id:
+                    p_idx -= 1
+                while p_idx >= 0 and len(prompt_pieces) < rem:
+                    tk = recipient_prefix[p_idx]
+                    if self._is_control(tk):
+                        break
+                    prompt_pieces.append(self._decode_piece(tk))
+                    p_idx -= 1
+                prompt_pieces.reverse()
+            raw = (b"".join(prompt_pieces) + b"\n" + b"".join(ans_pieces)) if prompt_pieces else b"".join(ans_pieces)
+            return (False, list(self._donor_encode(raw))) if raw else (True, [])
+
+        # Mode 1 (or Mode 2 in Phase 0/1): newline-transparent across [THINK], [/THINK], [/INST]
+        chunks_rev: list[bytes] = []
+        n_real = 0
+        pending_nl = False
+        for k in range(pos, -1, -1):
+            tk = recipient_prefix[k]
+            if tk in transparent:
+                if n_real > 0:
+                    pending_nl = True
+                continue
+            if self._is_control(tk):
+                break
+            if pending_nl:
+                chunks_rev.append(b"\n")
+                pending_nl = False
+            chunks_rev.append(self._decode_piece(tk))
+            n_real += 1
+            if n_real >= self.window_tokens:
+                break
+        chunks_rev.reverse()
+        raw = b"".join(chunks_rev)
         if not raw:
             return True, []
         return False, list(self._donor_encode(raw))

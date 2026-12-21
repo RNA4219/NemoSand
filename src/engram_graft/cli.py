@@ -117,7 +117,7 @@ def _cmd_audit_results(args: argparse.Namespace) -> int:
     m4 = data["mxfp4_m4_sparse_aa_omni_100_direct"]
     p_val = round(mcnemar_exact_p(m4["wins_vs_base"], m4["losses_vs_base"]), 6)
 
-    out = {
+    out: dict[str, Any] = {
         "iq2xs_gap_closed_pct": data["iq2xs_m3_nll_gap_closed_pct"],
         "mxfp4_unthresholded_decomposition": {
             "true_minus_shuffled_signal_nats": signal_vs_shuf,
@@ -133,6 +133,16 @@ def _cmd_audit_results(args: argparse.Namespace) -> int:
             "mcnemar_p_two_sided": p_val,
         },
     }
+    v02_path = res_dir / "v02_ablation" / "v02_ablation_summary.json"
+    if v02_path.is_file():
+        v02 = json.loads(v02_path.read_text(encoding="utf-8"))
+        out["v02_kernel_and_selective_audit"] = {
+            "warm_fetch_speedup_x": v02["h5_kernel_and_hot_row_cache_verification"]["warm_fetch_speedup_x"],
+            "cache_max_delta_logit": v02["h5_kernel_and_hot_row_cache_verification"]["cache_pass2_vs_uncached_max_delta_logit"],
+            "fp16_kv_sustained_decode_tps": v02["h5_kernel_and_hot_row_cache_verification"]["fp16_kv_aaii128_sustained_decode_tps"],
+            "mx1_omni32_semantic_abstain": v02["h7_dual_selective_risk_coverage_omni32"]["mx1_m4_sparse_all_token"]["semantic_abstain"],
+            "union_mx1_and_3phase_aaii128_correct": v02["h4_h6_ablation_negative_result"]["aaii128_bf_m5_hybrid_085x_3phase"]["union_with_mx1_correct"],
+        }
     print(json.dumps(out, ensure_ascii=False, indent=2 if args.pretty else None))
     return 0
 

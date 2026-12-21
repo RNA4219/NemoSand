@@ -1,0 +1,119 @@
+{
+  "version": "0.2.0",
+  "production_default_decision": {
+    "selected_default": "m4_sparse_all_token_plus_h5_hot_row_cache",
+    "adapter": "M4-Sparse (alpha0=0.80, tau0=0.05, stream_mask=[0,0,1], phase_enable=0, smooth_temp0=0.0)",
+    "rationale": "H5 (active-slot short-circuit + coalesced 4 KiB madvise + 131,072-slot 128 MiB FP32 Hot-Row cache) is mathematically bit-exact (MAX_DELTA_LOGIT = 0.000000000), cuts active row fetches by 50% (48 -> 24 rows/token), accelerates warm row retrieval by 80.2x (1462.19 -> 18.23 us/token), and sustains 20.34-20.82 tok/s even with FP16 KV cache while preserving v0.1.0 peak accuracy (18/100 AA-Omniscience-100 Direct; 71/128 [55.5%] AAII-128, exact McNemar p=0.0074 vs unpatched MXFP4)."
+  },
+  "h5_kernel_and_hot_row_cache_verification": {
+    "alpha0_zero_max_delta_logit": 0.0,
+    "cache_pass1_vs_uncached_max_delta_logit": 0.0,
+    "cache_pass2_vs_uncached_max_delta_logit": 0.0,
+    "cache_slots": 131072,
+    "cache_ram_mib": 128.0,
+    "rows_fetched_per_active_token_v010": 48.0,
+    "rows_fetched_per_active_token_v020": 24.0,
+    "uncached_dequant_us_per_token": 1462.19,
+    "warm_cached_fetch_us_per_token": 18.23,
+    "warm_fetch_speedup_x": 80.21,
+    "fp16_kv_direct100_decode_tps": 20.82,
+    "fp16_kv_aaii128_sustained_decode_tps": 20.34
+  },
+  "h7_dual_selective_risk_coverage_omni32": {
+    "mx0_base": {
+      "correct": 6,
+      "strict_abstain": 6,
+      "strict_incorrect": 20,
+      "strict_coverage": 0.8125,
+      "strict_selective_risk": 0.7692,
+      "strict_omniscience_score": -0.4375,
+      "semantic_abstain": 12,
+      "semantic_incorrect": 14,
+      "semantic_coverage": 0.625,
+      "semantic_selective_risk": 0.7,
+      "semantic_omniscience_score": -0.25
+    },
+    "mx2_shuffled": {
+      "correct": 6,
+      "strict_abstain": 7,
+      "strict_incorrect": 19,
+      "strict_coverage": 0.7812,
+      "strict_selective_risk": 0.76,
+      "strict_omniscience_score": -0.4062,
+      "semantic_abstain": 13,
+      "semantic_incorrect": 13,
+      "semantic_coverage": 0.5938,
+      "semantic_selective_risk": 0.6842,
+      "semantic_omniscience_score": -0.2188
+    },
+    "mx1_pf_prefill_only": {
+      "correct": 5,
+      "strict_abstain": 4,
+      "strict_incorrect": 23,
+      "strict_coverage": 0.875,
+      "strict_selective_risk": 0.8214,
+      "strict_omniscience_score": -0.5625,
+      "semantic_abstain": 12,
+      "semantic_incorrect": 15,
+      "semantic_coverage": 0.625,
+      "semantic_selective_risk": 0.75,
+      "semantic_omniscience_score": -0.3125
+    },
+    "mx1_m4_sparse_all_token": {
+      "correct": 5,
+      "strict_abstain": 3,
+      "strict_incorrect": 24,
+      "strict_coverage": 0.9062,
+      "strict_selective_risk": 0.8276,
+      "strict_omniscience_score": -0.5938,
+      "semantic_abstain": 12,
+      "semantic_incorrect": 15,
+      "semantic_coverage": 0.625,
+      "semantic_selective_risk": 0.75,
+      "semantic_omniscience_score": -0.3125
+    },
+    "v02_m5_hybrid_3phase_ablation": {
+      "correct": 5,
+      "strict_abstain": 6,
+      "strict_incorrect": 21,
+      "strict_coverage": 0.8125,
+      "strict_selective_risk": 0.8077,
+      "strict_omniscience_score": -0.5,
+      "semantic_abstain": 14,
+      "semantic_incorrect": 13,
+      "semantic_coverage": 0.5625,
+      "semantic_selective_risk": 0.7222,
+      "semantic_omniscience_score": -0.25
+    }
+  },
+  "h4_h6_ablation_negative_result": {
+    "m5_kl_lm_head_readout_top1": 0.9731,
+    "m5_kl_on_manifold_stream2_ratio": 0.8092,
+    "omni300_tf_tok_nll_delta_vs_base": {
+      "m4_sparse": -0.005839,
+      "m5_hybrid_085x": -0.014927,
+      "m5_hybrid_115x": -0.05048
+    },
+    "omni300_tf_item_nll_delta_vs_base": {
+      "m4_sparse": 0.008695,
+      "m5_hybrid_085x": -0.028252,
+      "m5_hybrid_115x": -0.050503
+    },
+    "aaii128_bf_m5_hybrid_085x_3phase": {
+      "total_correct": 65,
+      "accuracy": 0.5078,
+      "by_bench": {
+        "aa_omniscience": 5,
+        "hle_gold": 12,
+        "gpqa_diamond": 24,
+        "mmlu_prox_ja": 24
+      },
+      "wins_vs_mx1": 7,
+      "losses_vs_mx1": 13,
+      "mcnemar_p_vs_mx1": 0.263176,
+      "union_with_mx1_correct": 78,
+      "union_with_mx1_accuracy": 0.6094
+    },
+    "mechanistic_finding": "Although Layer-1 local Stream-2 covariance Wiener filtering (P_mHC, k96=1371/3072) + [THINK] attenuation (alpha_think=0.30, tau_think=0.07) improved continuous teacher-forced Omni-300 NLL by up to 8.6x (-0.0505 vs -0.0058 nats/tok) and reduced AA-Omniscience false answers (15 -> 13/32), projecting through Layer-1's local update subspace damped orthogonal residual-highway channels used by Layer-48 readout, while attenuating [THINK] starved mid-CoT STEM/Japanese concept lookup (HLE 14->12, GPQA 26->24, MMLU-ProX-JA 26->24). Both hooks remain opt-in (NEMOSAND_PHASE_ENABLE=0, NEMOSAND_SMOOTH_TEMP0=0.0 by default)."
+  }
+}

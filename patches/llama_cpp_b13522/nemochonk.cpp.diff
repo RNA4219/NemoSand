@@ -1,8 +1,8 @@
 diff --git a/src/models/nemochonk.cpp b/src/models/nemochonk.cpp
-index de7b9fa..8298d8d 100644
+index de7b9fa..f1ee56d 100644
 --- a/src/models/nemochonk.cpp
 +++ b/src/models/nemochonk.cpp
-@@ -2,6 +2,814 @@
+@@ -2,6 +2,1245 @@
  #include "llama-memory-hybrid-idx.h"
  #include "llama-memory-recurrent.h"
  
@@ -11,6 +11,7 @@ index de7b9fa..8298d8d 100644
 +
 +#include <algorithm>
 +#include <chrono>
++#include <climits>
 +#include <cmath>
 +#include <cstdint>
 +#include <cstdio>
@@ -26,45 +27,72 @@ index de7b9fa..8298d8d 100644
 +#include <vector>
 +
 +// ============================================================================
-+// Sidecar DeepSeek-V4.1 Engram Graft for NemoChonk-Nano-95B-A7B
-+// Zero-touch when disabled; fixed-shape graph inputs keep CUDA graphs intact.
++// Sidecar DeepSeek-V4.1 Engram Graft for NemoChonk-Nano-95B-A7B (v0.2 Hardened)
++// - H5: Active-slot I/O + GPU matmul short-circuit, deduplicated 4KiB madvise,
++//       and 131,072-slot direct-mapped FP32 Hot-Row RAM cache (128 MiB).
++// - H4: Decoupled 3-phase dynamic (alpha, tau) schedule across Prompt -> [THINK] -> Answer.
++// - H6: Zero-tail Rectified Smooth-Step gate hook f_rect(g) for M5-KL adapters.
 +// ============================================================================
 +namespace {
 +
-+static constexpr int64_t NC_ENG_N_SLOTS     = 2;    // blk.1, blk.14
-+static constexpr int64_t NC_ENG_N_EMBD      = 3072;
-+static constexpr int64_t NC_ENG_N_STREAM    = 3;
-+static constexpr int64_t NC_ENG_N_GRAM      = 4;
-+static constexpr int64_t NC_ENG_HEADS_PER   = 8;
-+static constexpr int64_t NC_ENG_N_COLS      = (NC_ENG_N_GRAM - 1) * NC_ENG_HEADS_PER; // 24
-+static constexpr int64_t NC_ENG_HEAD_DIM    = 256;
-+static constexpr int64_t NC_ENG_ROW_DIM     = NC_ENG_N_COLS * NC_ENG_HEAD_DIM;        // 6144
-+static constexpr int64_t NC_ENG_KV_ROWS     = NC_ENG_N_EMBD * (NC_ENG_N_STREAM + 1);  // 12288
-+static constexpr int64_t NC_ENG_Q8_BLK_SZ   = 32;
-+static constexpr int64_t NC_ENG_Q8_BLK_BYTE = 34;                                     // fp16 + 32*int8
-+static constexpr int64_t NC_ENG_ROW_BYTES   = (NC_ENG_HEAD_DIM / NC_ENG_Q8_BLK_SZ) * NC_ENG_Q8_BLK_BYTE; // 272
-+static constexpr int64_t NC_ENG_PAD_ID      = 2;
-+static constexpr int64_t NC_ENG_DEAD        = -1;
++static constexpr int64_t  NC_ENG_N_SLOTS      = 2;    // slot 0 (blk.1), slot 1 (blk.14)
++static constexpr int64_t  NC_ENG_N_EMBD       = 3072;
++static constexpr int64_t  NC_ENG_N_STREAM     = 3;
++static constexpr int64_t  NC_ENG_N_GRAM       = 4;
++static constexpr int64_t  NC_ENG_HEADS_PER    = 8;
++static constexpr int64_t  NC_ENG_N_COLS       = (NC_ENG_N_GRAM - 1) * NC_ENG_HEADS_PER; // 24
++static constexpr int64_t  NC_ENG_HEAD_DIM     = 256;
++static constexpr int64_t  NC_ENG_ROW_DIM      = NC_ENG_N_COLS * NC_ENG_HEAD_DIM;        // 6144
++static constexpr int64_t  NC_ENG_KV_ROWS      = NC_ENG_N_EMBD * (NC_ENG_N_STREAM + 1);  // 12288
++static constexpr int64_t  NC_ENG_Q8_BLK_SZ    = 32;
++static constexpr int64_t  NC_ENG_Q8_BLK_BYTE  = 34;                                     // fp16 + 32*int8
++static constexpr int64_t  NC_ENG_ROW_BYTES    = (NC_ENG_HEAD_DIM / NC_ENG_Q8_BLK_SZ) * NC_ENG_Q8_BLK_BYTE; // 272
++static constexpr int64_t  NC_ENG_PAD_ID       = 2;
++static constexpr int64_t  NC_ENG_DEAD         = -1;
++static constexpr int64_t  NC_ENG_MAX_POS      = 2097152;                                // 2M pos safety cap
++
++static constexpr uint32_t NC_ENG_CACHE_BITS   = 17;
++static constexpr uint32_t NC_ENG_CACHE_SLOTS  = (1u << NC_ENG_CACHE_BITS);              // 131072 rows = 128 MiB FP32
++
++// Rectified smooth-step zero-tail constants for gamma = 3.5: s0 = sigmoid(-3.5) = 0.02931223
++// scale = 1 / (1 - s0) = 1.03019738, bias = -s0 / (1 - s0) = -0.03019738
++static constexpr float    NC_RECT_SCALE       = 1.03019738f;
++static constexpr float    NC_RECT_BIAS        = -0.03019738f;
++
++static constexpr llama_token NC_TOK_THINK_OPEN  = 34; // [THINK] in tekken
++static constexpr llama_token NC_TOK_THINK_CLOSE = 35; // [/THINK] in tekken
++static constexpr llama_token NC_TOK_INST_CLOSE  = 4;  // [/INST] in tekken
 +
 +struct nc_engram_state {
 +    std::mutex mu;
-+    bool initialized = false;
-+    bool enabled     = false;
++    bool initialized   = false;
++    bool enabled       = false;
++    bool auto_attempted = false;
 +    uint64_t graph_gen = 1;
 +
 +    int32_t  window_tokens = 8;
 +    int32_t  mode          = LLAMA_NEMOCHONK_ENGRAM_TRUE_HASH;
 +    uint64_t shuffle_seed  = 42;
-+    float    alpha[NC_ENG_N_SLOTS] = { 0.0f, 0.0f };
-+    float    gate_tau[NC_ENG_N_SLOTS] = { 0.0f, 0.0f };
++    float    alpha[NC_ENG_N_SLOTS]       = { 0.0f, 0.0f };
++    float    gate_tau[NC_ENG_N_SLOTS]    = { 0.0f, 0.0f };
++    float    smooth_temp[NC_ENG_N_SLOTS] = { 0.0f, 0.0f };
 +    float    stream_mask[NC_ENG_N_STREAM] = { 1.0f, 1.0f, 1.0f };
 +    bool     prefill_only  = false;
 +
-+    // DS4.1 vocab-only model for exact GPT-2 BPE bridge
++    bool     phase_schedule_enabled = false;
++    float    alpha_think = 0.30f;
++    float    tau_think   = 0.07f;
++    float    alpha_ans   = 0.80f;
++    float    tau_ans     = 0.05f;
++    int32_t  think_bridge_mode = 0;
++
++    bool     cache_enabled = true;
++    std::vector<int32_t> cache_tags;
++    std::vector<float>   cache_vals;
++
 +    llama_model * ds_model = nullptr;
 +    const llama_vocab * ds_vocab = nullptr;
 +
-+    // Hash metadata
 +    std::vector<int64_t>  token_map;
 +    std::vector<uint64_t> mult;          // [8]
 +    std::vector<uint32_t> head_offsets;  // [48]
@@ -74,34 +102,128 @@ index de7b9fa..8298d8d 100644
 +    uint64_t data_offset  = 0;
 +    uint64_t file_size    = 0;
 +
-+    // Read-only mmap of DeepSeek-V4.1-Flash-1214-engram-Q8_0.gguf_file
 +    int      fd       = -1;
 +    uint8_t * mmap_ptr = nullptr;
 +    size_t   mmap_len = 0;
 +
-+    // GPU sidecar weights (explicitly freed before llama_backend_free!)
 +    bool          w_kv_q8_0 = false;
 +    ggml_context * ctx_w = nullptr;
 +    ggml_backend_buffer_t buf_w = nullptr;
-+    ggml_tensor * w_kv[NC_ENG_N_SLOTS]   = { nullptr, nullptr }; // F16 or Q8_0 [6144, 12288]
-+    ggml_tensor * w_gate[NC_ENG_N_SLOTS] = { nullptr, nullptr }; // F32 [3072, 3]
++    ggml_tensor * w_kv[NC_ENG_N_SLOTS]   = { nullptr, nullptr };
++    ggml_tensor * w_gate[NC_ENG_N_SLOTS] = { nullptr, nullptr };
 +
-+    // Per-sequence token history indexed by pos
 +    std::unordered_map<llama_seq_id, std::vector<llama_token>> history;
 +
-+    // Optional row capture for Step 3 adapter training
 +    bool capture_rows = false;
 +    std::vector<float> last_rows[NC_ENG_N_SLOTS];
 +
-+    // Telemetry
 +    llama_nemochonk_engram_stats stats = {};
 +};
 +
-+// Intentionally never freed in a static global destructor (avoid post-llama_backend_free crash).
-+// Always call llama_nemochonk_engram_free() explicitly before llama_backend_free().
 +static nc_engram_state & nc_eng() {
 +    static nc_engram_state * s = new nc_engram_state();
 +    return *s;
++}
++
++static inline bool nc_slot_active_locked(const nc_engram_state & st, int e) {
++    if (st.capture_rows) return true;
++    if (st.alpha[e] != 0.0f) return true;
++    if (e == 0 && st.phase_schedule_enabled && (st.alpha_think != 0.0f || st.alpha_ans != 0.0f)) return true;
++    return false;
++}
++
++static inline uint32_t nc_cache_slot(int32_t rid) {
++    return ((uint32_t) rid * 2654435761u) >> (32 - NC_ENG_CACHE_BITS);
++}
++
++static inline bool nc_is_turn_boundary_tok(llama_token tk) {
++    // Include BOTH opening and closing turn delimiters so user/direct turns never inherit prior turn [THINK] phases:
++    // 1=<s>, 2=</s>, 3=[INST], 4=[/INST], 7=[TOOL_RESULTS], 8=[/TOOL_RESULTS], 17=[SYSTEM_PROMPT], 18=[/SYSTEM_PROMPT]
++    return tk == 1 || tk == 2 || tk == 3 || tk == 4 || tk == 7 || tk == 8 || tk == 17 || tk == 18;
++}
++
++static void nc_free_locked(nc_engram_state & st) {
++    if (st.buf_w) {
++        ggml_backend_buffer_free(st.buf_w);
++        st.buf_w = nullptr;
++    }
++    if (st.ctx_w) {
++        ggml_free(st.ctx_w);
++        st.ctx_w = nullptr;
++    }
++    st.w_kv[0] = st.w_kv[1] = nullptr;
++    st.w_gate[0] = st.w_gate[1] = nullptr;
++    if (st.mmap_ptr) {
++        ::munmap(st.mmap_ptr, st.mmap_len);
++        st.mmap_ptr = nullptr;
++        st.mmap_len = 0;
++    }
++    if (st.fd >= 0) {
++        ::close(st.fd);
++        st.fd = -1;
++    }
++    if (st.ds_model) {
++        llama_model_free(st.ds_model);
++        st.ds_model = nullptr;
++        st.ds_vocab = nullptr;
++    }
++    st.cache_tags.clear();
++    st.cache_vals.clear();
++    st.token_map.clear();
++    st.mult.clear();
++    st.head_offsets.clear();
++    st.head_primes.clear();
++    st.history.clear();
++    st.last_rows[0].clear();
++    st.last_rows[1].clear();
++    st.initialized   = false;
++    st.enabled       = false;
++    st.auto_attempted = false;
++    st.graph_gen++;
++}
++
++static void nc_apply_env_overrides_locked(nc_engram_state & st, bool force_read) {
++    const char * ov = std::getenv("NEMOSAND_ENV_OVERRIDE");
++    if (!force_read && (!ov || !ov[0] || std::strcmp(ov, "0") == 0)) {
++        return;
++    }
++    const bool prev_act0 = nc_slot_active_locked(st, 0);
++    if (const char * cd = std::getenv("NEMOSAND_CACHE_DISABLE")) {
++        st.cache_enabled = (std::strcmp(cd, "1") != 0);
++    }
++    if (const char * st0 = std::getenv("NEMOSAND_SMOOTH_TEMP0")) {
++        float v = std::max(0.0f, std::strtof(st0, nullptr));
++        if (st.smooth_temp[0] != v) { st.smooth_temp[0] = v; st.graph_gen++; }
++    }
++    if (const char * st1 = std::getenv("NEMOSAND_SMOOTH_TEMP1")) {
++        float v = std::max(0.0f, std::strtof(st1, nullptr));
++        if (st.smooth_temp[1] != v) { st.smooth_temp[1] = v; st.graph_gen++; }
++    }
++    if (const char * tb = std::getenv("NEMOSAND_THINK_BRIDGE")) {
++        st.think_bridge_mode = std::max(0, std::min(2, std::atoi(tb)));
++    }
++    if (const char * pe = std::getenv("NEMOSAND_PHASE_ENABLE")) {
++        bool en = (std::strcmp(pe, "1") == 0);
++        if (st.phase_schedule_enabled != en) {
++            st.phase_schedule_enabled = en;
++            st.graph_gen++;
++        }
++    }
++    if (const char * at = std::getenv("NEMOSAND_ALPHA_THINK")) {
++        st.alpha_think = std::strtof(at, nullptr);
++    }
++    if (const char * tt = std::getenv("NEMOSAND_TAU_THINK")) {
++        st.tau_think = std::max(0.0f, std::strtof(tt, nullptr));
++    }
++    if (const char * aa = std::getenv("NEMOSAND_ALPHA_ANS")) {
++        st.alpha_ans = std::strtof(aa, nullptr);
++    }
++    if (const char * ta = std::getenv("NEMOSAND_TAU_ANS")) {
++        st.tau_ans = std::max(0.0f, std::strtof(ta, nullptr));
++    }
++    if (prev_act0 != nc_slot_active_locked(st, 0)) {
++        st.graph_gen++;
++    }
 +}
 +
 +static bool nc_parse_u32_array(const std::string & s, const char * key, std::vector<uint32_t> & out) {
@@ -162,8 +284,19 @@ index de7b9fa..8298d8d 100644
 +}
 +
 +static inline bool nc_is_nano_control(const llama_vocab * vocab, llama_token t) {
-+    if (t < 0 || t < 1000) return true; // audited: tekken <1000 are 100% control tokens
++    if (t < 0 || t < 1000) return true;
 +    return llama_vocab_is_control(vocab, t);
++}
++
++static inline void nc_append_piece(const llama_vocab * vocab, llama_token tk, char * piece_buf, size_t buf_cap, std::string & dst) {
++    int32_t pn = llama_token_to_piece(vocab, tk, piece_buf, (int32_t) buf_cap, 0, false);
++    if (pn > 0) {
++        dst.append(piece_buf, (size_t) pn);
++    } else if (pn < 0) {
++        std::string big((size_t) (-pn), '\0');
++        int32_t pn2 = llama_token_to_piece(vocab, tk, big.data(), -pn, 0, false);
++        if (pn2 > 0) dst.append(big.data(), (size_t) pn2);
++    }
 +}
 +
 +static inline void nc_quantize_f16_to_q8_0(const uint16_t * src_f16, uint8_t * dst_q8, int64_t n_elems) {
@@ -174,6 +307,7 @@ index de7b9fa..8298d8d 100644
 +        const uint16_t * s = src_f16 + b * 32;
 +        for (int j = 0; j < 32; ++j) {
 +            float v = ggml_fp16_to_fp32(s[j]);
++            if (!std::isfinite(v)) v = 0.0f;
 +            tmp[j] = v;
 +            float av = std::fabs(v);
 +            if (av > amax) amax = av;
@@ -214,12 +348,11 @@ index de7b9fa..8298d8d 100644
 +    return (int32_t) (offset + (uint32_t) (x % (uint64_t) prime));
 +}
 +
-+static inline void nc_hash_from_ds_ids(
++static inline bool nc_hash_from_ds_ids(
 +        const nc_engram_state & st,
 +        int slot,
 +        const llama_token * ds_ids,
 +        int n_ds,
-+        bool dead_cur,
 +        int32_t * out_rows) {
 +    const uint64_t * mult   = st.mult.data()         + (size_t) slot * NC_ENG_N_GRAM;
 +    const uint32_t * primes = st.head_primes.data()  + (size_t) slot * NC_ENG_N_COLS;
@@ -231,11 +364,13 @@ index de7b9fa..8298d8d 100644
 +        return st.token_map[(size_t) t];
 +    };
 +
++    if (n_ds <= 0) return false;
++    int64_t c0 = cid(ds_ids[n_ds - 1]);
++    if (c0 == NC_ENG_DEAD) return false; // unmapped current token -> dead (do not inject phantom PAD-4gram!)
++
 +    uint64_t toks[NC_ENG_N_GRAM];
-+    bool blocked = dead_cur || n_ds <= 0;
-+    int64_t c0 = blocked ? NC_ENG_DEAD : cid(ds_ids[n_ds - 1]);
-+    blocked = blocked || (c0 == NC_ENG_DEAD);
-+    toks[0] = blocked ? (uint64_t) pad : (uint64_t) c0;
++    toks[0] = (uint64_t) c0;
++    bool blocked = false;
 +    for (int64_t s = 1; s < NC_ENG_N_GRAM; ++s) {
 +        int idx = n_ds - 1 - (int) s;
 +        int64_t c = (idx < 0) ? NC_ENG_DEAD : cid(ds_ids[idx]);
@@ -255,6 +390,7 @@ index de7b9fa..8298d8d 100644
 +            out_rows[col] = rid;
 +        }
 +    }
++    return true;
 +}
 +
 +class llm_graph_input_nemochonk_engram : public llm_graph_input_i {
@@ -264,48 +400,80 @@ index de7b9fa..8298d8d 100644
 +
 +    void set_input(const llama_ubatch * ubatch) override {
 +        nc_engram_state & st = nc_eng();
-+        if (!st.initialized || !st.enabled || !rows[0] || !rows[1] || !keep || !smask) {
++        std::lock_guard<std::mutex> lock(st.mu);
++        if (!st.initialized || !st.enabled || !keep || !smask || (!rows[0] && !rows[1])) {
 +            return;
 +        }
-+        const int64_t nt = rows[0]->ne[1];
++        const int64_t nt = keep->ne[2];
 +        if (!ubatch || ubatch->n_tokens != nt) {
 +            return;
 +        }
 +
++        const bool slot_on[NC_ENG_N_SLOTS] = { rows[0] != nullptr, rows[1] != nullptr };
 +        const size_t total_f = (size_t) nt * NC_ENG_ROW_DIM;
-+        buf_rows[0].assign(total_f, 0.0f);
-+        buf_rows[1].assign(total_f, 0.0f);
-+        buf_keep.assign((size_t) nt, 0.0f);
++        if (zero_rows.size() < total_f) {
++            zero_rows.assign(total_f, 0.0f);
++        }
 +
-+        if (!ubatch->token || !ubatch->pos || !ubatch->seq_id) {
-+            if (rows[0]->buffer) ggml_backend_tensor_set(rows[0], buf_rows[0].data(), 0, total_f * sizeof(float));
-+            if (rows[1]->buffer) ggml_backend_tensor_set(rows[1], buf_rows[1].data(), 0, total_f * sizeof(float));
-+            if (keep->buffer)    ggml_backend_tensor_set(keep,    buf_keep.data(),    0, (size_t) nt * sizeof(float));
++        buf_keep.assign((size_t) nt, 0.0f);
++        if (alpha0_vec) buf_alpha0.assign((size_t) nt, 0.0f);
++        if (tau0_vec)   buf_tau0.assign((size_t) nt, st.gate_tau[0]);
++
++        // Always upload zero_rows on dummy/dead ubatches because ggml_gallocr reuses input tensor memory across layers 2..47!
++        if (!ubatch->token || !ubatch->pos || !ubatch->seq_id || !ubatch->n_seq_id) {
++            for (int e = 0; e < NC_ENG_N_SLOTS; ++e) {
++                if (slot_on[e] && rows[e]->buffer) {
++                    ggml_backend_tensor_set(rows[e], zero_rows.data(), 0, total_f * sizeof(float));
++                }
++            }
++            if (keep->buffer) ggml_backend_tensor_set(keep, buf_keep.data(), 0, (size_t) nt * sizeof(float));
++            if (alpha0_vec && alpha0_vec->buffer) ggml_backend_tensor_set(alpha0_vec, buf_alpha0.data(), 0, (size_t) nt * sizeof(float));
++            if (tau0_vec   && tau0_vec->buffer)   ggml_backend_tensor_set(tau0_vec,   buf_tau0.data(),   0, (size_t) nt * sizeof(float));
 +            return;
 +        }
 +
-+        std::lock_guard<std::mutex> lock(st.mu);
 +        if (smask->buffer) {
 +            ggml_backend_tensor_set(smask, st.stream_mask, 0, sizeof(st.stream_mask));
 +        }
 +        const bool skip_decode = st.prefill_only && (nt == 1);
 +        const int32_t W = std::max(1, st.window_tokens);
 +
-+        // Update history first for all tokens in this ubatch
++        std::unordered_map<llama_seq_id, llama_pos> seq_max_pos;
++        std::unordered_map<llama_seq_id, llama_pos> seq_min_pos;
 +        for (int64_t i = 0; i < nt; ++i) {
 +            const llama_pos pos = ubatch->pos[i];
-+            if (pos < 0 || !ubatch->n_seq_id || ubatch->n_seq_id[i] <= 0) continue;
++            if (pos < 0 || pos > NC_ENG_MAX_POS || ubatch->n_seq_id[i] <= 0) continue;
++            for (int s = 0; s < ubatch->n_seq_id[i]; ++s) {
++                const llama_seq_id sid = ubatch->seq_id[i][s];
++                auto it_min = seq_min_pos.find(sid);
++                if (it_min == seq_min_pos.end() || pos < it_min->second) seq_min_pos[sid] = pos;
++                auto it_max = seq_max_pos.find(sid);
++                if (it_max == seq_max_pos.end() || pos > it_max->second) seq_max_pos[sid] = pos;
++            }
++        }
++        for (const auto & kvp : seq_min_pos) {
++            if (kvp.second == 0) {
++                st.history[kvp.first].clear();
++            }
++        }
++        for (int64_t i = 0; i < nt; ++i) {
++            const llama_pos pos = ubatch->pos[i];
++            if (pos < 0 || pos > NC_ENG_MAX_POS || ubatch->n_seq_id[i] <= 0) continue;
 +            const bool is_embd = ubatch->is_mixed() && ubatch->type[i];
 +            const llama_token tok = is_embd ? -1 : ubatch->token[i];
 +            for (int s = 0; s < ubatch->n_seq_id[i]; ++s) {
-+                auto & hist = st.history[ubatch->seq_id[i][s]];
-+                if (pos == 0) {
-+                    hist.clear();
-+                }
++                const llama_seq_id sid = ubatch->seq_id[i][s];
++                auto & hist = st.history[sid];
 +                if (hist.size() <= (size_t) pos) {
 +                    hist.resize((size_t) pos + 1, -1);
 +                }
 +                hist[(size_t) pos] = tok;
++            }
++        }
++        for (const auto & kvp : seq_max_pos) {
++            auto & hist = st.history[kvp.first];
++            if (hist.size() > (size_t) kvp.second + 1) {
++                hist.resize((size_t) kvp.second + 1);
 +            }
 +        }
 +
@@ -315,99 +483,272 @@ index de7b9fa..8298d8d 100644
 +        std::string utf8;
 +        utf8.reserve(512);
 +        char piece_buf[256];
-+        llama_token ds_ids[256];
++        std::vector<llama_token> ds_ids_vec(256);
++        std::vector<llama_token> win_toks;
++        std::vector<llama_token> prompt_toks;
++        win_toks.reserve((size_t) W + 2);
++        prompt_toks.reserve((size_t) W + 2);
 +
 +        const uint8_t * base_ptr = st.mmap_ptr ? (st.mmap_ptr + st.data_offset) : nullptr;
++        const bool use_cache = st.cache_enabled && st.cache_tags.size() == NC_ENG_CACHE_SLOTS;
 +        std::vector<int32_t> all_rids((size_t) nt * NC_ENG_N_SLOTS * NC_ENG_N_COLS, -1);
 +        std::vector<uint8_t> is_dead((size_t) nt, 1);
 +
-+        // Phase 1: Hash all tokens in the ubatch first
 +        for (int64_t i = 0; i < nt; ++i) {
 +            auto t0 = std::chrono::steady_clock::now();
 +            const llama_pos pos = ubatch->pos[i];
 +            const bool is_embd = ubatch->is_mixed() && ubatch->type[i];
 +            const llama_token cur_tok = is_embd ? -1 : ubatch->token[i];
-+            const bool dead = skip_decode || is_embd || pos < 0 || nc_is_nano_control(nano_vocab, cur_tok);
++            const bool invalid_seq = (ubatch->n_seq_id[i] <= 0 || pos < 0 || pos > NC_ENG_MAX_POS);
++            const bool dead = skip_decode || is_embd || invalid_seq || nc_is_nano_control(nano_vocab, cur_tok);
 +            is_dead[(size_t) i] = dead ? 1 : 0;
 +            int32_t * rdst = all_rids.data() + (size_t) i * NC_ENG_N_SLOTS * NC_ENG_N_COLS;
 +
 +            if (dead) {
-+                buf_keep[(size_t) i] = 0.0f;
 +                n_dead++;
-+                nc_hash_from_ds_ids(st, 0, nullptr, 0, true, rdst);
-+                nc_hash_from_ds_ids(st, 1, nullptr, 0, true, rdst + NC_ENG_N_COLS);
 +            } else {
-+                buf_keep[(size_t) i] = 1.0f;
-+                const llama_seq_id sid = (ubatch->n_seq_id && ubatch->n_seq_id[i] > 0) ? ubatch->seq_id[i][0] : 0;
++                const llama_seq_id sid = ubatch->seq_id[i][0];
 +                const auto & hist = st.history[sid];
-+                int64_t start = std::max<int64_t>(0, (int64_t) pos - (W - 1));
-+                for (int64_t k = (int64_t) pos; k >= start; --k) {
-+                    llama_token tk = (k < (int64_t) hist.size()) ? hist[(size_t) k] : -1;
-+                    if (nc_is_nano_control(nano_vocab, tk)) { start = k + 1; break; }
-+                    if (k == 0) break;
++                if ((size_t) pos >= hist.size()) {
++                    is_dead[(size_t) i] = 1;
++                    n_dead++;
++                    continue;
 +                }
-+                utf8.clear();
-+                for (int64_t k = start; k <= (int64_t) pos; ++k) {
-+                    llama_token tk = hist[(size_t) k];
-+                    int32_t pn = llama_token_to_piece(nano_vocab, tk, piece_buf, sizeof(piece_buf), 0, false);
-+                    if (pn > 0) {
-+                        utf8.append(piece_buf, (size_t) pn);
-+                    } else if (pn < 0) {
-+                        std::string big((size_t) (-pn), '\0');
-+                        int32_t pn2 = llama_token_to_piece(nano_vocab, tk, big.data(), -pn, 0, false);
-+                        if (pn2 > 0) utf8.append(big.data(), (size_t) pn2);
++
++                int phase = 0;
++                int64_t think_open_pos  = -1;
++                int64_t think_close_pos = -1;
++                if (st.phase_schedule_enabled || st.think_bridge_mode != 0) {
++                    for (int64_t k = (int64_t) pos - 1; k >= 0; --k) {
++                        llama_token tk = hist[(size_t) k];
++                        if (tk == NC_TOK_THINK_CLOSE) {
++                            if (think_close_pos < 0) think_close_pos = k;
++                            if (phase == 0) phase = 2;
++                            if (st.think_bridge_mode != 2) break;
++                        } else if (tk == NC_TOK_THINK_OPEN) {
++                            think_open_pos = k;
++                            if (phase == 0) phase = 1;
++                            break;
++                        } else if (nc_is_turn_boundary_tok(tk)) {
++                            // If direct non-thinking assistant reply immediately follows [/INST] or [/TOOL_RESULTS], treat as Answer phase (2)
++                            if (phase == 0 && (tk == 4 || tk == 8)) {
++                                phase = 2;
++                            }
++                            break;
++                        }
 +                    }
 +                }
++
++                float eff_a0 = st.alpha[0];
++                float eff_t0 = st.gate_tau[0];
++                if (st.phase_schedule_enabled) {
++                    eff_a0 = (phase == 1) ? st.alpha_think : ((phase == 2) ? st.alpha_ans : st.alpha[0]);
++                    eff_t0 = (phase == 1) ? st.tau_think   : ((phase == 2) ? st.tau_ans   : st.gate_tau[0]);
++                    if (eff_a0 == 0.0f && !slot_on[1] && !st.capture_rows) {
++                        is_dead[(size_t) i] = 1;
++                        n_dead++;
++                        auto t1 = std::chrono::steady_clock::now();
++                        hash_us += std::chrono::duration<double, std::micro>(t1 - t0).count();
++                        continue;
++                    }
++                }
++
++                utf8.clear();
++                if (st.think_bridge_mode == 0) {
++                    int64_t start = std::max<int64_t>(0, (int64_t) pos - (W - 1));
++                    for (int64_t k = (int64_t) pos; k >= start; --k) {
++                        llama_token tk = hist[(size_t) k];
++                        if (nc_is_nano_control(nano_vocab, tk)) { start = k + 1; break; }
++                        if (k == 0) break;
++                    }
++                    for (int64_t k = start; k <= (int64_t) pos; ++k) {
++                        nc_append_piece(nano_vocab, hist[(size_t) k], piece_buf, sizeof(piece_buf), utf8);
++                    }
++                } else if (st.think_bridge_mode == 2 && phase == 2 && think_close_pos >= 0) {
++                    win_toks.clear();
++                    for (int64_t k = (int64_t) pos; k > think_close_pos; --k) {
++                        llama_token tk = hist[(size_t) k];
++                        if (nc_is_nano_control(nano_vocab, tk)) break;
++                        win_toks.push_back(tk);
++                        if ((int32_t) win_toks.size() >= W) break;
++                    }
++                    std::reverse(win_toks.begin(), win_toks.end());
++                    const int32_t rem = W - (int32_t) win_toks.size();
++                    prompt_toks.clear();
++                    if (rem > 0 && think_open_pos > 0) {
++                        int64_t pk = think_open_pos - 1;
++                        while (pk >= 0 && (hist[(size_t) pk] == NC_TOK_INST_CLOSE || hist[(size_t) pk] == 8)) --pk;
++                        while (pk >= 0 && (int32_t) prompt_toks.size() < rem) {
++                            llama_token tk = hist[(size_t) pk];
++                            if (nc_is_nano_control(nano_vocab, tk)) break;
++                            prompt_toks.push_back(tk);
++                            --pk;
++                        }
++                        std::reverse(prompt_toks.begin(), prompt_toks.end());
++                    }
++                    if (!prompt_toks.empty()) {
++                        for (llama_token tk : prompt_toks) nc_append_piece(nano_vocab, tk, piece_buf, sizeof(piece_buf), utf8);
++                        utf8.push_back('\n');
++                    }
++                    for (llama_token tk : win_toks) nc_append_piece(nano_vocab, tk, piece_buf, sizeof(piece_buf), utf8);
++                } else {
++                    win_toks.clear();
++                    int32_t n_real = 0;
++                    bool pending_nl = false;
++                    for (int64_t k = (int64_t) pos; k >= 0; --k) {
++                        llama_token tk = hist[(size_t) k];
++                        if (tk == NC_TOK_THINK_OPEN || tk == NC_TOK_THINK_CLOSE || tk == NC_TOK_INST_CLOSE) {
++                            if (n_real > 0) pending_nl = true;
++                            continue;
++                        }
++                        if (nc_is_nano_control(nano_vocab, tk)) break;
++                        if (pending_nl) {
++                            win_toks.push_back(-9999);
++                            pending_nl = false;
++                        }
++                        win_toks.push_back(tk);
++                        n_real++;
++                        if (n_real >= W) break;
++                    }
++                    for (auto it = win_toks.rbegin(); it != win_toks.rend(); ++it) {
++                        if (*it == -9999) utf8.push_back('\n');
++                        else nc_append_piece(nano_vocab, *it, piece_buf, sizeof(piece_buf), utf8);
++                    }
++                }
++
 +                int32_t nd = 0;
 +                if (!utf8.empty()) {
-+                    nd = llama_tokenize(st.ds_vocab, utf8.c_str(), (int32_t) utf8.size(), ds_ids, 256, false, false);
-+                    if (nd < 0) nd = 0;
++                    nd = llama_tokenize(st.ds_vocab, utf8.c_str(), (int32_t) utf8.size(), ds_ids_vec.data(), (int32_t) ds_ids_vec.size(), false, false);
++                    if (nd < 0) {
++                        ds_ids_vec.resize((size_t) (-nd));
++                        nd = llama_tokenize(st.ds_vocab, utf8.c_str(), (int32_t) utf8.size(), ds_ids_vec.data(), (int32_t) ds_ids_vec.size(), false, false);
++                    }
 +                }
-+                nc_hash_from_ds_ids(st, 0, ds_ids, nd, false, rdst);
-+                nc_hash_from_ds_ids(st, 1, ds_ids, nd, false, rdst + NC_ENG_N_COLS);
++                bool ok0 = slot_on[0] ? nc_hash_from_ds_ids(st, 0, ds_ids_vec.data(), nd, rdst) : true;
++                bool ok1 = slot_on[1] ? nc_hash_from_ds_ids(st, 1, ds_ids_vec.data(), nd, rdst + NC_ENG_N_COLS) : true;
++                if ((slot_on[0] && !ok0) || (slot_on[1] && !ok1)) {
++                    is_dead[(size_t) i] = 1;
++                    n_dead++;
++                } else {
++                    st.stats.n_phase_tokens[phase]++;
++                    buf_keep[(size_t) i] = 1.0f;
++                    if (alpha0_vec) buf_alpha0[(size_t) i] = eff_a0;
++                    if (tau0_vec)   buf_tau0[(size_t) i]   = eff_t0;
++                }
 +            }
 +            auto t1 = std::chrono::steady_clock::now();
 +            hash_us += std::chrono::duration<double, std::micro>(t1 - t0).count();
 +        }
 +
-+        // Phase 2: Batch MADV_WILLNEED for prefill (nt > 1) so Linux NVMe queues all page faults concurrently
++        if (n_dead == (uint64_t) nt) {
++            auto u0 = std::chrono::steady_clock::now();
++            for (int e = 0; e < NC_ENG_N_SLOTS; ++e) {
++                if (slot_on[e] && rows[e]->buffer) {
++                    ggml_backend_tensor_set(rows[e], zero_rows.data(), 0, total_f * sizeof(float));
++                }
++            }
++            if (keep->buffer) ggml_backend_tensor_set(keep, buf_keep.data(), 0, (size_t) nt * sizeof(float));
++            if (alpha0_vec && alpha0_vec->buffer) ggml_backend_tensor_set(alpha0_vec, buf_alpha0.data(), 0, (size_t) nt * sizeof(float));
++            if (tau0_vec   && tau0_vec->buffer)   ggml_backend_tensor_set(tau0_vec,   buf_tau0.data(),   0, (size_t) nt * sizeof(float));
++            auto u1 = std::chrono::steady_clock::now();
++            double up_us = std::chrono::duration<double, std::micro>(u1 - u0).count();
++            if (st.capture_rows) {
++                for (int e = 0; e < NC_ENG_N_SLOTS; ++e) {
++                    if (slot_on[e]) st.last_rows[e].assign(total_f, 0.0f);
++                }
++            }
++            st.stats.n_tokens_seen   += (uint64_t) nt;
++            st.stats.n_dead_tokens   += n_dead;
++            st.stats.n_ubatches      += 1;
++            st.stats.hash_total_us   += hash_us;
++            st.stats.upload_total_us += up_us;
++            return;
++        }
++
++        for (int e = 0; e < NC_ENG_N_SLOTS; ++e) {
++            if (slot_on[e]) buf_rows[e].assign(total_f, 0.0f);
++        }
++
++        // Phase 2: Deduplicated 4 KiB page madvise(MADV_WILLNEED) for prefill (nt > 1)
 +        auto d0 = std::chrono::steady_clock::now();
 +        if (base_ptr && nt > 1) {
 +            const uintptr_t page_mask = ~(uintptr_t) 4095ULL;
++            pages_buf.clear();
 +            for (int64_t i = 0; i < nt; ++i) {
 +                if (is_dead[(size_t) i]) continue;
 +                const int32_t * rsrc = all_rids.data() + (size_t) i * NC_ENG_N_SLOTS * NC_ENG_N_COLS;
-+                for (int idx = 0; idx < NC_ENG_N_SLOTS * NC_ENG_N_COLS; ++idx) {
-+                    int32_t rid_i = rsrc[idx];
-+                    if (rid_i >= 0 && (uint64_t) rid_i < st.engram_ne1) {
-+                        const uint8_t * ptr = base_ptr + (uint64_t) rid_i * (uint64_t) NC_ENG_ROW_BYTES;
-+                        uintptr_t pa = ((uintptr_t) ptr) & page_mask;
-+                        uintptr_t pe = ((uintptr_t) (ptr + NC_ENG_ROW_BYTES - 1)) & page_mask;
-+                        ::madvise((void *) pa, (pe - pa) + 4096ULL, MADV_WILLNEED);
++                for (int slot = 0; slot < NC_ENG_N_SLOTS; ++slot) {
++                    if (!slot_on[slot]) continue;
++                    for (int col = 0; col < NC_ENG_N_COLS; ++col) {
++                        int32_t rid_i = rsrc[slot * NC_ENG_N_COLS + col];
++                        if (rid_i >= 0 && (uint64_t) rid_i < st.engram_ne1) {
++                            const uint8_t * ptr = base_ptr + (uint64_t) rid_i * (uint64_t) NC_ENG_ROW_BYTES;
++                            uintptr_t pa = ((uintptr_t) ptr) & page_mask;
++                            uintptr_t pe = ((uintptr_t) (ptr + NC_ENG_ROW_BYTES - 1)) & page_mask;
++                            pages_buf.push_back(pa);
++                            if (pe != pa) pages_buf.push_back(pe);
++                        }
 +                    }
++                }
++            }
++            if (!pages_buf.empty()) {
++                std::sort(pages_buf.begin(), pages_buf.end());
++                pages_buf.erase(std::unique(pages_buf.begin(), pages_buf.end()), pages_buf.end());
++                size_t idx = 0;
++                while (idx < pages_buf.size()) {
++                    uintptr_t start_p = pages_buf[idx];
++                    uintptr_t end_p   = start_p;
++                    while (idx + 1 < pages_buf.size() && pages_buf[idx + 1] == end_p + 4096ULL) {
++                        end_p = pages_buf[++idx];
++                    }
++                    ::madvise((void *) start_p, (end_p - start_p) + 4096ULL, MADV_WILLNEED);
++                    ++idx;
 +                }
 +            }
 +        }
 +
-+        // Phase 3: Dequantize all active Q8_0 rows
++        // Phase 3: Fetch from 128K FP32 Hot-Row cache or dequantize active Q8_0 rows ONLY
 +        if (base_ptr) {
 +            for (int64_t i = 0; i < nt; ++i) {
 +                if (is_dead[(size_t) i]) continue;
 +                const int32_t * rsrc = all_rids.data() + (size_t) i * NC_ENG_N_SLOTS * NC_ENG_N_COLS;
 +                if (nt == 1) {
-+                    for (int idx = 0; idx < NC_ENG_N_SLOTS * NC_ENG_N_COLS; ++idx) {
-+                        int32_t rid_i = rsrc[idx];
-+                        if (rid_i >= 0 && (uint64_t) rid_i < st.engram_ne1) {
-+                            __builtin_prefetch(base_ptr + (uint64_t) rid_i * (uint64_t) NC_ENG_ROW_BYTES, 0, 1);
++                    for (int slot = 0; slot < NC_ENG_N_SLOTS; ++slot) {
++                        if (!slot_on[slot]) continue;
++                        for (int col = 0; col < NC_ENG_N_COLS; ++col) {
++                            int32_t rid_i = rsrc[slot * NC_ENG_N_COLS + col];
++                            if (rid_i >= 0 && (uint64_t) rid_i < st.engram_ne1) {
++                                if (!use_cache || st.cache_tags[nc_cache_slot(rid_i)] != rid_i) {
++                                    const uint8_t * rptr = base_ptr + (uint64_t) rid_i * (uint64_t) NC_ENG_ROW_BYTES;
++                                    for (int cl = 0; cl < NC_ENG_ROW_BYTES; cl += 64) {
++                                        __builtin_prefetch(rptr + cl, 0, 1);
++                                    }
++                                }
++                            }
 +                        }
 +                    }
 +                }
 +                for (int slot = 0; slot < NC_ENG_N_SLOTS; ++slot) {
++                    if (!slot_on[slot]) continue;
 +                    float * dst_tok = buf_rows[slot].data() + (size_t) i * NC_ENG_ROW_DIM;
 +                    for (int col = 0; col < NC_ENG_N_COLS; ++col) {
 +                        int32_t rid_i = rsrc[slot * NC_ENG_N_COLS + col];
 +                        if (rid_i >= 0 && (uint64_t) rid_i < st.engram_ne1) {
-+                            nc_dequant_q8_0_row(base_ptr + (uint64_t) rid_i * (uint64_t) NC_ENG_ROW_BYTES, dst_tok + col * NC_ENG_HEAD_DIM);
++                            if (use_cache) {
++                                const uint32_t cs = nc_cache_slot(rid_i);
++                                float * cptr = st.cache_vals.data() + (size_t) cs * NC_ENG_HEAD_DIM;
++                                if (st.cache_tags[cs] == rid_i) {
++                                    st.stats.n_cache_hits++;
++                                } else {
++                                    nc_dequant_q8_0_row(base_ptr + (uint64_t) rid_i * (uint64_t) NC_ENG_ROW_BYTES, cptr);
++                                    st.cache_tags[cs] = rid_i;
++                                    st.stats.n_cache_misses++;
++                                }
++                                std::memcpy(dst_tok + col * NC_ENG_HEAD_DIM, cptr, NC_ENG_HEAD_DIM * sizeof(float));
++                            } else {
++                                nc_dequant_q8_0_row(base_ptr + (uint64_t) rid_i * (uint64_t) NC_ENG_ROW_BYTES, dst_tok + col * NC_ENG_HEAD_DIM);
++                                st.stats.n_cache_misses++;
++                            }
 +                            n_rows++;
 +                        }
 +                    }
@@ -418,15 +759,21 @@ index de7b9fa..8298d8d 100644
 +        deq_us = std::chrono::duration<double, std::micro>(d1 - d0).count();
 +
 +        auto u0 = std::chrono::steady_clock::now();
-+        if (rows[0]->buffer) ggml_backend_tensor_set(rows[0], buf_rows[0].data(), 0, total_f * sizeof(float));
-+        if (rows[1]->buffer) ggml_backend_tensor_set(rows[1], buf_rows[1].data(), 0, total_f * sizeof(float));
-+        if (keep->buffer)    ggml_backend_tensor_set(keep,    buf_keep.data(),    0, (size_t) nt * sizeof(float));
++        for (int e = 0; e < NC_ENG_N_SLOTS; ++e) {
++            if (slot_on[e] && rows[e]->buffer) {
++                ggml_backend_tensor_set(rows[e], buf_rows[e].data(), 0, total_f * sizeof(float));
++            }
++        }
++        if (keep->buffer) ggml_backend_tensor_set(keep, buf_keep.data(), 0, (size_t) nt * sizeof(float));
++        if (alpha0_vec && alpha0_vec->buffer) ggml_backend_tensor_set(alpha0_vec, buf_alpha0.data(), 0, (size_t) nt * sizeof(float));
++        if (tau0_vec   && tau0_vec->buffer)   ggml_backend_tensor_set(tau0_vec,   buf_tau0.data(),   0, (size_t) nt * sizeof(float));
 +        auto u1 = std::chrono::steady_clock::now();
 +        double up_us = std::chrono::duration<double, std::micro>(u1 - u0).count();
 +
 +        if (st.capture_rows) {
-+            st.last_rows[0] = buf_rows[0];
-+            st.last_rows[1] = buf_rows[1];
++            for (int e = 0; e < NC_ENG_N_SLOTS; ++e) {
++                if (slot_on[e]) st.last_rows[e] = buf_rows[e];
++            }
 +        }
 +        st.stats.n_tokens_seen    += (uint64_t) nt;
 +        st.stats.n_dead_tokens    += n_dead;
@@ -438,21 +785,33 @@ index de7b9fa..8298d8d 100644
 +    }
 +
 +    bool can_reuse(const llm_graph_params & params) override {
-+        const nc_engram_state & st = nc_eng();
++        nc_engram_state & st = nc_eng();
++        std::lock_guard<std::mutex> lock(st.mu);
 +        if (!st.initialized || !st.enabled || st.graph_gen != saved_gen) return false;
-+        if (!rows[0] || !rows[1] || !keep || !smask) return false;
-+        return rows[0]->ne[1] == (int64_t) params.ubatch.n_tokens &&
-+               rows[1]->ne[1] == (int64_t) params.ubatch.n_tokens &&
-+               keep->ne[2]    == (int64_t) params.ubatch.n_tokens;
++        if (!keep || !smask || (!rows[0] && !rows[1])) return false;
++        const int64_t nt = (int64_t) params.ubatch.n_tokens;
++        if (keep->ne[2] != nt) return false;
++        for (int e = 0; e < NC_ENG_N_SLOTS; ++e) {
++            if (rows[e] && rows[e]->ne[1] != nt) return false;
++        }
++        if (alpha0_vec && alpha0_vec->ne[2] != nt) return false;
++        if (tau0_vec   && tau0_vec->ne[2]   != nt) return false;
++        return true;
 +    }
 +
 +    const llama_vocab * nano_vocab = nullptr;
 +    uint64_t saved_gen = 0;
-+    ggml_tensor * rows[NC_ENG_N_SLOTS] = { nullptr, nullptr }; // F32 [6144, n_tokens]
-+    ggml_tensor * keep = nullptr;                              // F32 [1, 1, n_tokens]
-+    ggml_tensor * smask = nullptr;                             // F32 [1, 3, 1] post-sigmoid per-stream mask
++    ggml_tensor * rows[NC_ENG_N_SLOTS] = { nullptr, nullptr };
++    ggml_tensor * keep       = nullptr; // F32 [1, 1, n_tokens] strictly {0.0f, 1.0f}
++    ggml_tensor * alpha0_vec = nullptr; // F32 [1, 1, n_tokens] decoupled Slot-0 per-token alpha
++    ggml_tensor * tau0_vec   = nullptr; // F32 [1, 1, n_tokens] decoupled Slot-0 per-token tau
++    ggml_tensor * smask      = nullptr; // F32 [1, 3, 1] post-sigmoid per-stream mask
 +    std::vector<float> buf_rows[NC_ENG_N_SLOTS];
++    std::vector<float> zero_rows;
 +    std::vector<float> buf_keep;
++    std::vector<float> buf_alpha0;
++    std::vector<float> buf_tau0;
++    std::vector<uintptr_t> pages_buf;
 +};
 +
 +} // namespace
@@ -464,11 +823,10 @@ index de7b9fa..8298d8d 100644
 +        fprintf(stderr, "nemochonk_engram: missing required config paths\n");
 +        return -1;
 +    }
-+    llama_nemochonk_engram_free();
 +    nc_engram_state & st = nc_eng();
 +    std::lock_guard<std::mutex> lock(st.mu);
++    nc_free_locked(st);
 +
-+    // 1. Load metadata JSON
 +    std::ifstream jf(cfg->meta_json_path);
 +    if (!jf) {
 +        fprintf(stderr, "nemochonk_engram: cannot open %s\n", cfg->meta_json_path);
@@ -482,61 +840,86 @@ index de7b9fa..8298d8d 100644
 +        !nc_parse_u32_array(jtxt, "head_vocab_sizes", st.head_primes) ||
 +        !nc_parse_u64_array(jtxt, "layer_multipliers", st.mult)) {
 +        fprintf(stderr, "nemochonk_engram: failed to parse %s\n", cfg->meta_json_path);
++        nc_free_locked(st);
 +        return -3;
 +    }
-+    if (st.head_offsets.size() != 48 || st.head_primes.size() != 48 || st.mult.size() != 8) {
-+        fprintf(stderr, "nemochonk_engram: unexpected metadata array sizes\n");
++    if (st.head_offsets.size() != 48 || st.head_primes.size() != 48 || st.mult.size() != 8 ||
++        st.engram_ne1 == 0 || st.engram_ne1 > (uint64_t) INT32_MAX) {
++        fprintf(stderr, "nemochonk_engram: invalid metadata dimensions\n");
++        nc_free_locked(st);
 +        return -4;
 +    }
++    for (size_t c = 0; c < 48; ++c) {
++        if (st.head_primes[c] == 0 || (uint64_t) st.head_offsets[c] + (uint64_t) st.head_primes[c] > st.engram_ne1) {
++            fprintf(stderr, "nemochonk_engram: invalid prime/offset bounds at col %zu\n", c);
++            nc_free_locked(st);
++            return -4;
++        }
++    }
 +
-+    // 2. Load token_map.bin
 +    {
 +        std::ifstream tf(cfg->token_map_bin_path, std::ios::binary | std::ios::ate);
 +        if (!tf) {
 +            fprintf(stderr, "nemochonk_engram: cannot open %s\n", cfg->token_map_bin_path);
++            nc_free_locked(st);
 +            return -5;
 +        }
-+        size_t sz = (size_t) tf.tellg();
++        auto pos_end = tf.tellg();
++        if (pos_end <= 0 || (size_t) pos_end % sizeof(int64_t) != 0) {
++            nc_free_locked(st);
++            return -5;
++        }
++        size_t sz = (size_t) pos_end;
 +        tf.seekg(0);
 +        st.token_map.resize(sz / sizeof(int64_t));
-+        tf.read(reinterpret_cast<char *>(st.token_map.data()), (std::streamsize) sz);
++        if (!tf.read(reinterpret_cast<char *>(st.token_map.data()), (std::streamsize) sz)) {
++            nc_free_locked(st);
++            return -5;
++        }
 +        st.pad_mapped = (NC_ENG_PAD_ID < (int64_t) st.token_map.size()) ? st.token_map[NC_ENG_PAD_ID] : 2;
 +    }
 +
-+    // 3. Load DS4.1 vocab-only model
 +    llama_model_params mp = llama_model_default_params();
 +    mp.vocab_only = true;
 +    st.ds_model = llama_model_load_from_file(cfg->ds_vocab_gguf_path, mp);
 +    if (!st.ds_model) {
 +        fprintf(stderr, "nemochonk_engram: failed to load DS4.1 vocab from %s\n", cfg->ds_vocab_gguf_path);
++        nc_free_locked(st);
 +        return -6;
 +    }
 +    st.ds_vocab = llama_model_get_vocab(st.ds_model);
 +
-+    // 4. Optional mmap of the 208.9 GB engram Q8_0 table
 +    if (cfg->use_mmap && cfg->engram_gguf_path && cfg->engram_gguf_path[0]) {
 +        st.fd = ::open(cfg->engram_gguf_path, O_RDONLY);
 +        if (st.fd < 0) {
 +            fprintf(stderr, "nemochonk_engram: failed to open %s\n", cfg->engram_gguf_path);
++            nc_free_locked(st);
 +            return -7;
 +        }
 +        struct stat sb;
-+        if (::fstat(st.fd, &sb) != 0) {
-+            ::close(st.fd); st.fd = -1;
++        if (::fstat(st.fd, &sb) != 0 || sb.st_size <= 0) {
++            nc_free_locked(st);
 +            return -8;
 +        }
 +        st.mmap_len = (size_t) sb.st_size;
++        if (st.data_offset > st.mmap_len ||
++            st.engram_ne1 > (st.mmap_len - st.data_offset) / (uint64_t) NC_ENG_ROW_BYTES) {
++            fprintf(stderr, "nemochonk_engram: GGUF file truncated vs metadata (len=%zu)\n", st.mmap_len);
++            nc_free_locked(st);
++            return -8;
++        }
 +        void * p = ::mmap(nullptr, st.mmap_len, PROT_READ, MAP_SHARED, st.fd, 0);
 +        if (p == MAP_FAILED) {
 +            fprintf(stderr, "nemochonk_engram: mmap failed for %zu bytes\n", st.mmap_len);
-+            ::close(st.fd); st.fd = -1;
++            nc_free_locked(st);
 +            return -9;
 +        }
 +        ::madvise(p, st.mmap_len, MADV_RANDOM);
 +        st.mmap_ptr = static_cast<uint8_t *>(p);
++        st.cache_tags.assign(NC_ENG_CACHE_SLOTS, -1);
++        st.cache_vals.assign((size_t) NC_ENG_CACHE_SLOTS * NC_ENG_HEAD_DIM, 0.0f);
 +    }
 +
-+    // 5. Allocate GPU sidecar weight tensors (zero-initialized by default)
 +    ggml_backend_dev_t dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU);
 +    if (!dev) {
 +        dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
@@ -558,18 +941,27 @@ index de7b9fa..8298d8d 100644
 +    st.buf_w = ggml_backend_alloc_ctx_tensors_from_buft(st.ctx_w, ggml_backend_dev_buffer_type(dev));
 +    if (!st.buf_w) {
 +        fprintf(stderr, "nemochonk_engram: failed to allocate GPU weight buffer\n");
++        nc_free_locked(st);
 +        return -10;
 +    }
 +    ggml_backend_buffer_set_usage(st.buf_w, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
 +    ggml_backend_buffer_clear(st.buf_w, 0);
 +
-+    st.window_tokens = cfg->window_tokens > 0 ? cfg->window_tokens : 8;
-+    st.mode          = cfg->mode;
-+    st.shuffle_seed  = cfg->shuffle_seed;
-+    st.alpha[0]      = cfg->alpha[0];
-+    st.alpha[1]      = cfg->alpha[1];
-+    st.initialized   = true;
-+    st.enabled       = true;
++    st.window_tokens          = cfg->window_tokens > 0 ? cfg->window_tokens : 8;
++    st.mode                   = cfg->mode;
++    st.shuffle_seed           = cfg->shuffle_seed;
++    st.alpha[0]               = cfg->alpha[0];
++    st.alpha[1]               = cfg->alpha[1];
++    st.gate_tau[0]            = 0.0f;
++    st.gate_tau[1]            = 0.0f;
++    st.smooth_temp[0]         = 0.0f;
++    st.smooth_temp[1]         = 0.0f;
++    st.phase_schedule_enabled = false;
++    st.think_bridge_mode      = 0;
++    st.cache_enabled          = true;
++    nc_apply_env_overrides_locked(st, false);
++    st.initialized            = true;
++    st.enabled                = true;
 +    st.graph_gen++;
 +    st.stats = {};
 +    st.stats.engram_data_offset = st.data_offset;
@@ -624,11 +1016,53 @@ index de7b9fa..8298d8d 100644
 +void llama_nemochonk_engram_set_gate_tau(float tau0, float tau1) {
 +    nc_engram_state & st = nc_eng();
 +    std::lock_guard<std::mutex> lock(st.mu);
-+    if (st.gate_tau[0] != tau0 || st.gate_tau[1] != tau1) {
-+        st.gate_tau[0] = tau0;
-+        st.gate_tau[1] = tau1;
++    float t0 = std::max(0.0f, tau0);
++    float t1 = std::max(0.0f, tau1);
++    if (st.gate_tau[0] != t0 || st.gate_tau[1] != t1) {
++        st.gate_tau[0] = t0;
++        st.gate_tau[1] = t1;
 +        st.graph_gen++;
 +    }
++}
++
++void llama_nemochonk_engram_set_gate_smooth_temp(float temp0, float temp1) {
++    nc_engram_state & st = nc_eng();
++    std::lock_guard<std::mutex> lock(st.mu);
++    float t0 = std::max(0.0f, temp0);
++    float t1 = std::max(0.0f, temp1);
++    if (st.smooth_temp[0] != t0 || st.smooth_temp[1] != t1) {
++        st.smooth_temp[0] = t0;
++        st.smooth_temp[1] = t1;
++        st.graph_gen++;
++    }
++}
++
++void llama_nemochonk_engram_set_phase_schedule(
++        bool    enable_3phase,
++        float   alpha_think,
++        float   tau_think,
++        float   alpha_ans,
++        float   tau_ans,
++        int32_t think_bridge_mode) {
++    nc_engram_state & st = nc_eng();
++    std::lock_guard<std::mutex> lock(st.mu);
++    const bool prev_act0 = nc_slot_active_locked(st, 0);
++    const bool prev_en   = st.phase_schedule_enabled;
++    st.phase_schedule_enabled = enable_3phase;
++    st.alpha_think = alpha_think;
++    st.tau_think   = std::max(0.0f, tau_think);
++    st.alpha_ans   = alpha_ans;
++    st.tau_ans     = std::max(0.0f, tau_ans);
++    st.think_bridge_mode = std::max(0, std::min(2, think_bridge_mode));
++    if (prev_en != enable_3phase || prev_act0 != nc_slot_active_locked(st, 0)) {
++        st.graph_gen++;
++    }
++}
++
++void llama_nemochonk_engram_set_cache_enabled(bool enabled) {
++    nc_engram_state & st = nc_eng();
++    std::lock_guard<std::mutex> lock(st.mu);
++    st.cache_enabled = enabled;
 +}
 +
 +void llama_nemochonk_engram_set_stream_mask(float s0, float s1, float s2) {
@@ -686,7 +1120,10 @@ index de7b9fa..8298d8d 100644
 +void llama_nemochonk_engram_set_capture_rows(bool enable) {
 +    nc_engram_state & st = nc_eng();
 +    std::lock_guard<std::mutex> lock(st.mu);
-+    st.capture_rows = enable;
++    if (st.capture_rows != enable) {
++        st.capture_rows = enable;
++        st.graph_gen++;
++    }
 +    if (!enable) { st.last_rows[0].clear(); st.last_rows[1].clear(); }
 +}
 +
@@ -704,132 +1141,152 @@ index de7b9fa..8298d8d 100644
 +void llama_nemochonk_engram_free(void) {
 +    nc_engram_state & st = nc_eng();
 +    std::lock_guard<std::mutex> lock(st.mu);
-+    if (st.buf_w) {
-+        ggml_backend_buffer_free(st.buf_w);
-+        st.buf_w = nullptr;
-+    }
-+    if (st.ctx_w) {
-+        ggml_free(st.ctx_w);
-+        st.ctx_w = nullptr;
-+    }
-+    st.w_kv[0] = st.w_kv[1] = nullptr;
-+    st.w_gate[0] = st.w_gate[1] = nullptr;
-+    if (st.mmap_ptr) {
-+        ::munmap(st.mmap_ptr, st.mmap_len);
-+        st.mmap_ptr = nullptr;
-+        st.mmap_len = 0;
-+    }
-+    if (st.fd >= 0) {
-+        ::close(st.fd);
-+        st.fd = -1;
-+    }
-+    if (st.ds_model) {
-+        llama_model_free(st.ds_model);
-+        st.ds_model = nullptr;
-+        st.ds_vocab = nullptr;
-+    }
-+    st.token_map.clear();
-+    st.mult.clear();
-+    st.head_offsets.clear();
-+    st.head_primes.clear();
-+    st.history.clear();
-+    st.initialized = false;
-+    st.enabled = false;
-+    st.graph_gen++;
++    nc_free_locked(st);
 +}
 +
 +} // extern "C"
 +
 +static void nc_engram_maybe_auto_init() {
-+    static std::once_flag once;
-+    std::call_once(once, []() {
-+        const char * auto_env = std::getenv("NEMOSAND_ENGRAM_AUTO");
-+        if (!auto_env || !auto_env[0] || std::strcmp(auto_env, "0") == 0) {
++    const char * auto_env = std::getenv("NEMOSAND_ENGRAM_AUTO");
++    if (!auto_env || !auto_env[0] || std::strcmp(auto_env, "0") == 0) {
++        return;
++    }
++    {
++        nc_engram_state & st = nc_eng();
++        std::lock_guard<std::mutex> lock(st.mu);
++        if (st.initialized || st.auto_attempted) {
 +            return;
 +        }
-+        if (nc_eng().initialized) {
-+            return;
++        st.auto_attempted = true;
++    }
++    const char * engram_path = std::getenv("NEMOSAND_ENGRAM_FILE");
++    const char * donor_path  = std::getenv("NEMOSAND_DONOR_GGUF");
++    const char * meta_path   = std::getenv("NEMOSAND_META_JSON");
++    const char * tmap_path   = std::getenv("NEMOSAND_TOKEN_MAP");
++    const char * kv_path     = std::getenv("NEMOSAND_KV_BIN");
++    const char * gate_path   = std::getenv("NEMOSAND_GATE_BIN");
++    if (!engram_path || !donor_path || !meta_path || !tmap_path || !kv_path || !gate_path) {
++        fprintf(stderr, "nemochonk_engram: NEMOSAND_ENGRAM_AUTO=1 set but required NEMOSAND_* env paths missing\n");
++        return;
++    }
++    llama_nemochonk_engram_config ec = {};
++    ec.engram_gguf_path   = engram_path;
++    ec.ds_vocab_gguf_path = donor_path;
++    ec.meta_json_path     = meta_path;
++    ec.token_map_bin_path = tmap_path;
++    ec.window_tokens      = std::getenv("NEMOSAND_WINDOW") ? std::atoi(std::getenv("NEMOSAND_WINDOW")) : 8;
++    ec.mode               = 0;
++    ec.shuffle_seed       = 0;
++    ec.use_mmap           = true;
++    ec.w_kv_q8_0          = (std::getenv("NEMOSAND_WKV_Q8") && std::strcmp(std::getenv("NEMOSAND_WKV_Q8"), "1") == 0);
++    if (llama_nemochonk_engram_init(&ec) != 0) {
++        fprintf(stderr, "nemochonk_engram: auto-init failed\n");
++        return;
++    }
++    auto read_bin = [](const char * path, std::vector<uint8_t> & out) -> bool {
++        std::ifstream f(path, std::ios::binary | std::ios::ate);
++        if (!f) return false;
++        auto sz = f.tellg();
++        if (sz <= 0) return false;
++        out.resize((size_t) sz);
++        f.seekg(0);
++        return (bool) f.read(reinterpret_cast<char *>(out.data()), sz);
++    };
++    std::vector<uint8_t> kv_buf, gt_buf;
++    if (!read_bin(kv_path, kv_buf) || !read_bin(gate_path, gt_buf)) {
++        fprintf(stderr, "nemochonk_engram: failed reading kv/gate adapter bins\n");
++        llama_nemochonk_engram_free();
++        return;
++    }
++    if (llama_nemochonk_engram_set_weights(0, kv_buf.data(), kv_buf.size(),
++            reinterpret_cast<const float *>(gt_buf.data()), gt_buf.size()) != 0) {
++        fprintf(stderr, "nemochonk_engram: failed uploading slot0 adapter weights\n");
++        llama_nemochonk_engram_free();
++        return;
++    }
++    const char * kv1_path   = std::getenv("NEMOSAND_KV1_BIN");
++    const char * gate1_path = std::getenv("NEMOSAND_GATE1_BIN");
++    bool slot1_loaded = false;
++    if (kv1_path && kv1_path[0] && gate1_path && gate1_path[0]) {
++        std::vector<uint8_t> kv1_buf, gt1_buf;
++        if (read_bin(kv1_path, kv1_buf) && read_bin(gate1_path, gt1_buf) &&
++            llama_nemochonk_engram_set_weights(1, kv1_buf.data(), kv1_buf.size(),
++                reinterpret_cast<const float *>(gt1_buf.data()), gt1_buf.size()) == 0) {
++            slot1_loaded = true;
 +        }
-+        const char * engram_path = std::getenv("NEMOSAND_ENGRAM_FILE");
-+        const char * donor_path  = std::getenv("NEMOSAND_DONOR_GGUF");
-+        const char * meta_path   = std::getenv("NEMOSAND_META_JSON");
-+        const char * tmap_path   = std::getenv("NEMOSAND_TOKEN_MAP");
-+        const char * kv_path     = std::getenv("NEMOSAND_KV_BIN");
-+        const char * gate_path   = std::getenv("NEMOSAND_GATE_BIN");
-+        if (!engram_path || !donor_path || !meta_path || !tmap_path || !kv_path || !gate_path) {
-+            fprintf(stderr, "nemochonk_engram: NEMOSAND_ENGRAM_AUTO=1 set but required NEMOSAND_* env paths missing\n");
-+            return;
-+        }
-+        llama_nemochonk_engram_config ec = {};
-+        ec.engram_gguf_path   = engram_path;
-+        ec.ds_vocab_gguf_path = donor_path;
-+        ec.meta_json_path     = meta_path;
-+        ec.token_map_bin_path = tmap_path;
-+        ec.window_tokens      = std::getenv("NEMOSAND_WINDOW") ? std::atoi(std::getenv("NEMOSAND_WINDOW")) : 8;
-+        ec.mode               = 0;
-+        ec.shuffle_seed       = 0;
-+        if (llama_nemochonk_engram_init(&ec) != 0) {
-+            fprintf(stderr, "nemochonk_engram: auto-init failed\n");
-+            return;
-+        }
-+        auto read_bin = [](const char * path, std::vector<uint8_t> & out) -> bool {
-+            std::ifstream f(path, std::ios::binary | std::ios::ate);
-+            if (!f) return false;
-+            auto sz = f.tellg();
-+            if (sz <= 0) return false;
-+            out.resize((size_t) sz);
-+            f.seekg(0);
-+            return (bool) f.read(reinterpret_cast<char *>(out.data()), sz);
-+        };
-+        std::vector<uint8_t> kv_buf, gt_buf;
-+        if (!read_bin(kv_path, kv_buf) || !read_bin(gate_path, gt_buf)) {
-+            fprintf(stderr, "nemochonk_engram: failed reading kv/gate adapter bins\n");
-+            llama_nemochonk_engram_free();
-+            return;
-+        }
-+        if (llama_nemochonk_engram_set_weights(0, kv_buf.data(), kv_buf.size(),
-+                reinterpret_cast<const float *>(gt_buf.data()), gt_buf.size()) != 0) {
-+            fprintf(stderr, "nemochonk_engram: failed uploading slot0 adapter weights\n");
-+            llama_nemochonk_engram_free();
-+            return;
-+        }
-+        const float a0 = std::getenv("NEMOSAND_ALPHA0") ? std::strtof(std::getenv("NEMOSAND_ALPHA0"), nullptr) : 0.80f;
-+        const float a1 = std::getenv("NEMOSAND_ALPHA1") ? std::strtof(std::getenv("NEMOSAND_ALPHA1"), nullptr) : 0.00f;
-+        const float t0 = std::getenv("NEMOSAND_TAU0")   ? std::strtof(std::getenv("NEMOSAND_TAU0"),   nullptr) : 0.05f;
-+        const float t1 = std::getenv("NEMOSAND_TAU1")   ? std::strtof(std::getenv("NEMOSAND_TAU1"),   nullptr) : 0.00f;
-+        float sm0 = 0.0f, sm1 = 0.0f, sm2 = 1.0f;
-+        if (const char * sm = std::getenv("NEMOSAND_SMASK")) {
-+            std::sscanf(sm, "%f,%f,%f", &sm0, &sm1, &sm2);
-+        }
-+        const bool pf_only = std::getenv("NEMOSAND_PREFILL_ONLY") && std::strcmp(std::getenv("NEMOSAND_PREFILL_ONLY"), "1") == 0;
-+        llama_nemochonk_engram_set_alpha(a0, a1);
-+        llama_nemochonk_engram_set_gate_tau(t0, t1);
-+        llama_nemochonk_engram_set_stream_mask(sm0, sm1, sm2);
-+        llama_nemochonk_engram_set_prefill_only(pf_only);
-+        llama_nemochonk_engram_set_enabled(true);
++    }
++    const float a0 = std::getenv("NEMOSAND_ALPHA0") ? std::strtof(std::getenv("NEMOSAND_ALPHA0"), nullptr) : 0.80f;
++    const float a1 = (slot1_loaded && std::getenv("NEMOSAND_ALPHA1")) ? std::strtof(std::getenv("NEMOSAND_ALPHA1"), nullptr) : 0.00f;
++    const float t0 = std::getenv("NEMOSAND_TAU0")   ? std::strtof(std::getenv("NEMOSAND_TAU0"),   nullptr) : 0.05f;
++    const float t1 = std::getenv("NEMOSAND_TAU1")   ? std::strtof(std::getenv("NEMOSAND_TAU1"),   nullptr) : 0.00f;
++    float sm0 = 0.0f, sm1 = 0.0f, sm2 = 1.0f;
++    if (const char * sm = std::getenv("NEMOSAND_SMASK")) {
++        std::sscanf(sm, "%f,%f,%f", &sm0, &sm1, &sm2);
++    }
++    const bool pf_only = std::getenv("NEMOSAND_PREFILL_ONLY") && std::strcmp(std::getenv("NEMOSAND_PREFILL_ONLY"), "1") == 0;
++    llama_nemochonk_engram_set_alpha(a0, a1);
++    llama_nemochonk_engram_set_gate_tau(t0, t1);
++    llama_nemochonk_engram_set_stream_mask(sm0, sm1, sm2);
++    llama_nemochonk_engram_set_prefill_only(pf_only);
++    {
++        nc_engram_state & st = nc_eng();
++        std::lock_guard<std::mutex> lock(st.mu);
++        nc_apply_env_overrides_locked(st, true);
++        st.enabled = true;
++        st.auto_attempted = true;
++        st.graph_gen++;
 +        fprintf(stderr,
-+            "nemochonk_engram: auto-initialized NemoSand M4-Sparse (alpha=[%.2f,%.2f] tau=[%.3f,%.3f] smask=[%.1f,%.1f,%.1f] prefill_only=%d)\n",
-+            a0, a1, t0, t1, sm0, sm1, sm2, pf_only ? 1 : 0);
-+    });
++            "nemochonk_engram: auto-initialized NemoSand v0.2 (alpha=[%.2f,%.2f] tau=[%.3f,%.3f] smask=[%.1f,%.1f,%.1f] pf_only=%d 3phase=%d[think=%.2f/%.3f,ans=%.2f/%.3f] bridge=%d smooth=[%.3f,%.3f] cache=%d)\n",
++            st.alpha[0], st.alpha[1], st.gate_tau[0], st.gate_tau[1],
++            st.stream_mask[0], st.stream_mask[1], st.stream_mask[2],
++            st.prefill_only ? 1 : 0, st.phase_schedule_enabled ? 1 : 0,
++            st.alpha_think, st.tau_think, st.alpha_ans, st.tau_ans,
++            st.think_bridge_mode, st.smooth_temp[0], st.smooth_temp[1], st.cache_enabled ? 1 : 0);
++    }
 +}
-+ 
 +
  void llama_model_nemochonk::load_arch_hparams(llama_model_loader & ml) {
      ml.get_key(LLM_KV_ATTENTION_LAYERNORM_RMS_EPS,  hparams.f_norm_rms_eps);
      ml.get_key(LLM_KV_ATTENTION_LAYERNORM_EPS,      hparams.f_norm_eps);
-@@ -249,7 +1057,76 @@ ggml_tensor * llama_model_nemochonk::graph::build_trunk(llm_graph_input_mem_hybr
+@@ -249,7 +1488,133 @@ ggml_tensor * llama_model_nemochonk::graph::build_trunk(llm_graph_input_mem_hybr
          streams = ggml_add(ctx0, build_lora_mm(mix, streams), build_lora_mm(w, u));
      };
  
 +    nc_engram_maybe_auto_init();
 +    nc_engram_state & eng = nc_eng();
-+    const bool use_engram = eng.initialized && eng.enabled && eng.buf_w != nullptr;
-+    ggml_tensor * inp_engram_rows[NC_ENG_N_SLOTS] = { nullptr, nullptr };
-+    ggml_tensor * inp_engram_keep = nullptr;
-+    ggml_tensor * inp_engram_smask = nullptr;
-+    if (use_engram) {
-+        auto einp = std::make_unique<llm_graph_input_nemochonk_engram>(model.vocab, eng.graph_gen);
++    bool slot_active[NC_ENG_N_SLOTS] = { false, false };
++    bool phase_mode = false;
++    uint64_t cur_gen = 0;
++    bool use_engram = false;
++    ggml_tensor * snap_w_kv[NC_ENG_N_SLOTS]   = { nullptr, nullptr };
++    ggml_tensor * snap_w_gate[NC_ENG_N_SLOTS] = { nullptr, nullptr };
++    float snap_alpha[NC_ENG_N_SLOTS]          = { 0.0f, 0.0f };
++    float snap_tau[NC_ENG_N_SLOTS]            = { 0.0f, 0.0f };
++    float snap_smooth[NC_ENG_N_SLOTS]         = { 0.0f, 0.0f };
++    {
++        std::lock_guard<std::mutex> lock(eng.mu);
++        slot_active[0] = nc_slot_active_locked(eng, 0);
++        slot_active[1] = nc_slot_active_locked(eng, 1);
++        phase_mode     = eng.phase_schedule_enabled;
++        cur_gen        = eng.graph_gen;
++        use_engram     = eng.initialized && eng.enabled && eng.buf_w != nullptr && (slot_active[0] || slot_active[1]);
 +        for (int e = 0; e < NC_ENG_N_SLOTS; ++e) {
++            snap_w_kv[e]   = eng.w_kv[e];
++            snap_w_gate[e] = eng.w_gate[e];
++            snap_alpha[e]  = eng.alpha[e];
++            snap_tau[e]    = eng.gate_tau[e];
++            snap_smooth[e] = eng.smooth_temp[e];
++        }
++    }
++    ggml_tensor * inp_engram_rows[NC_ENG_N_SLOTS] = { nullptr, nullptr };
++    ggml_tensor * inp_engram_keep   = nullptr;
++    ggml_tensor * inp_engram_alpha0 = nullptr;
++    ggml_tensor * inp_engram_tau0   = nullptr;
++    ggml_tensor * inp_engram_smask  = nullptr;
++    if (use_engram) {
++        auto einp = std::make_unique<llm_graph_input_nemochonk_engram>(model.vocab, cur_gen);
++        for (int e = 0; e < NC_ENG_N_SLOTS; ++e) {
++            if (!slot_active[e]) continue;
 +            const int il_e = (e == 0) ? 1 : 14;
 +            inp_engram_rows[e] = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, NC_ENG_ROW_DIM, n_tokens);
 +            ggml_set_input(inp_engram_rows[e]);
@@ -840,6 +1297,18 @@ index de7b9fa..8298d8d 100644
 +        ggml_set_input(inp_engram_keep);
 +        ggml_set_name(inp_engram_keep, "nc_engram_keep");
 +        einp->keep = inp_engram_keep;
++
++        if (phase_mode && slot_active[0]) {
++            inp_engram_alpha0 = ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, 1, 1, n_tokens);
++            ggml_set_input(inp_engram_alpha0);
++            ggml_set_name(inp_engram_alpha0, "nc_engram_alpha0");
++            einp->alpha0_vec = inp_engram_alpha0;
++
++            inp_engram_tau0 = ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, 1, 1, n_tokens);
++            ggml_set_input(inp_engram_tau0);
++            ggml_set_name(inp_engram_tau0, "nc_engram_tau0");
++            einp->tau0_vec = inp_engram_tau0;
++        }
 +
 +        inp_engram_smask = ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, 1, NC_ENG_N_STREAM, 1);
 +        ggml_set_input(inp_engram_smask);
@@ -852,44 +1321,63 @@ index de7b9fa..8298d8d 100644
      for (int il = 0; il < n_layer; ++il) {
 +        if (inp_engram_keep && (il == 1 || il == 14)) {
 +            const int e = (il == 1) ? 0 : 1;
-+            // streams is [n_stream, n_embd * n_tokens] -> reshape & permute to [n_embd, n_stream, n_tokens]
-+            auto * s3    = ggml_reshape_3d(ctx0, streams, n_stream, n_embd, n_tokens);
-+            auto * x_eng = ggml_cont(ctx0, ggml_permute(ctx0, s3, 1, 0, 2, 3));
++            if (inp_engram_rows[e] && snap_w_kv[e] && snap_w_gate[e]) {
++                auto * s3    = ggml_reshape_3d(ctx0, streams, n_stream, n_embd, n_tokens);
++                auto * x_eng = ggml_cont(ctx0, ggml_permute(ctx0, s3, 1, 0, 2, 3));
 +
-+            ggml_tensor * kv = ggml_mul_mat(ctx0, eng.w_kv[e], inp_engram_rows[e]);
-+            cb(kv, "engram_kv", il);
++                ggml_tensor * kv = ggml_mul_mat(ctx0, snap_w_kv[e], inp_engram_rows[e]);
++                cb(kv, "engram_kv", il);
 +
-+            ggml_tensor * key = ggml_cont(ctx0, ggml_view_3d(ctx0, kv, n_embd, n_stream, n_tokens,
-+                    ggml_row_size(kv->type, n_embd), kv->nb[1], 0));
-+            ggml_tensor * val = ggml_cont(ctx0, ggml_view_3d(ctx0, kv, n_embd, 1, n_tokens,
-+                    ggml_row_size(kv->type, n_embd), kv->nb[1], ggml_row_size(kv->type, n_stream * n_embd)));
++                ggml_tensor * key = ggml_cont(ctx0, ggml_view_3d(ctx0, kv, n_embd, n_stream, n_tokens,
++                        ggml_row_size(kv->type, n_embd), kv->nb[1], 0));
++                ggml_tensor * val = ggml_cont(ctx0, ggml_view_3d(ctx0, kv, n_embd, 1, n_tokens,
++                        ggml_row_size(kv->type, n_embd), kv->nb[1], ggml_row_size(kv->type, n_stream * n_embd)));
 +
-+            ggml_tensor * dot = ggml_mul(ctx0,
-+                    ggml_mul(ctx0,
-+                        ggml_rms_norm(ctx0, x_eng, hparams.f_norm_rms_eps),
-+                        ggml_rms_norm(ctx0, key,   hparams.f_norm_rms_eps)),
-+                    eng.w_gate[e]);
-+            dot = ggml_scale(ctx0, ggml_sum_rows(ctx0, dot), 1.0f / sqrtf((float) n_embd));
-+            cb(dot, "engram_dot", il);
++                ggml_tensor * dot = ggml_mul(ctx0,
++                        ggml_mul(ctx0,
++                            ggml_rms_norm(ctx0, x_eng, hparams.f_norm_rms_eps),
++                            ggml_rms_norm(ctx0, key,   hparams.f_norm_rms_eps)),
++                        snap_w_gate[e]);
++                dot = ggml_scale(ctx0, ggml_sum_rows(ctx0, dot), 1.0f / sqrtf((float) n_embd));
++                cb(dot, "engram_dot", il);
 +
-+            ggml_tensor * mag  = ggml_sqrt(ctx0, ggml_clamp(ctx0, ggml_abs(ctx0, dot), 1e-6f, INFINITY));
-+            ggml_tensor * sign = ggml_scale_bias(ctx0, ggml_step(ctx0, ggml_neg(ctx0, dot)), -2.0f, 1.0f);
-+            ggml_tensor * gate = ggml_sigmoid(ctx0, ggml_mul(ctx0, mag, sign));
-+            if (eng.gate_tau[e] > 0.0f) {
-+                // Hard sparsity threshold: max(0, gate - tau) eliminates background leakage on ordinary tokens!
-+                gate = ggml_clamp(ctx0, ggml_scale_bias(ctx0, gate, 1.0f, -eng.gate_tau[e]), 0.0f, 1.0f);
++                ggml_tensor * mag  = ggml_sqrt(ctx0, ggml_clamp(ctx0, ggml_abs(ctx0, dot), 1e-6f, INFINITY));
++                ggml_tensor * sign = ggml_scale_bias(ctx0, ggml_step(ctx0, ggml_neg(ctx0, dot)), -2.0f, 1.0f);
++                ggml_tensor * gate = ggml_sigmoid(ctx0, ggml_mul(ctx0, mag, sign));
++
++                if (e == 0 && inp_engram_tau0 && inp_engram_alpha0) {
++                    if (snap_smooth[0] > 0.0f) {
++                        // Zero-tail Rectified Smooth-Step gate (gamma = 3.5 -> exact 0 for g <= tau - 3.5*T_g)
++                        ggml_tensor * sig = ggml_sigmoid(ctx0, ggml_scale(ctx0, ggml_sub(ctx0, gate, inp_engram_tau0), 1.0f / snap_smooth[0]));
++                        ggml_tensor * ind = ggml_clamp(ctx0, ggml_scale_bias(ctx0, sig, NC_RECT_SCALE, NC_RECT_BIAS), 0.0f, 1.0f);
++                        gate = ggml_mul(ctx0, gate, ind);
++                    } else {
++                        gate = ggml_clamp(ctx0, ggml_sub(ctx0, gate, inp_engram_tau0), 0.0f, 1.0f);
++                    }
++                    gate = ggml_mul(ctx0, gate, inp_engram_smask);
++                    gate = ggml_mul(ctx0, gate, inp_engram_keep);
++                    gate = ggml_mul(ctx0, gate, inp_engram_alpha0);
++                } else {
++                    if (snap_smooth[e] > 0.0f) {
++                        ggml_tensor * sig = ggml_sigmoid(ctx0, ggml_scale(ctx0, ggml_scale_bias(ctx0, gate, 1.0f, -snap_tau[e]), 1.0f / snap_smooth[e]));
++                        ggml_tensor * ind = ggml_clamp(ctx0, ggml_scale_bias(ctx0, sig, NC_RECT_SCALE, NC_RECT_BIAS), 0.0f, 1.0f);
++                        gate = ggml_mul(ctx0, gate, ind);
++                    } else if (snap_tau[e] > 0.0f) {
++                        gate = ggml_clamp(ctx0, ggml_scale_bias(ctx0, gate, 1.0f, -snap_tau[e]), 0.0f, 1.0f);
++                    }
++                    gate = ggml_mul(ctx0, gate, inp_engram_smask);
++                    gate = ggml_mul(ctx0, gate, inp_engram_keep);
++                    gate = ggml_scale(ctx0, gate, snap_alpha[e]);
++                }
++                cb(gate, "engram_gate", il);
++
++                x_eng = ggml_add(ctx0, x_eng,
++                        ggml_mul(ctx0, ggml_repeat_4d(ctx0, val, n_embd, n_stream, n_tokens, 1), gate));
++                cb(x_eng, "engram_out", il);
++
++                streams = ggml_reshape_2d(ctx0, ggml_cont(ctx0, ggml_permute(ctx0, x_eng, 1, 0, 2, 3)),
++                        n_stream, n_embd * n_tokens);
 +            }
-+            gate = ggml_mul(ctx0, gate, inp_engram_smask); // exact post-sigmoid per-stream mask (avoids sigmoid(0)=0.5!)
-+            gate = ggml_mul(ctx0, gate, inp_engram_keep);
-+            gate = ggml_scale(ctx0, gate, eng.alpha[e]);
-+            cb(gate, "engram_gate", il);
-+
-+            x_eng = ggml_add(ctx0, x_eng,
-+                    ggml_mul(ctx0, ggml_repeat_4d(ctx0, val, n_embd, n_stream, n_tokens, 1), gate));
-+            cb(x_eng, "engram_out", il);
-+
-+            streams = ggml_reshape_2d(ctx0, ggml_cont(ctx0, ggml_permute(ctx0, x_eng, 1, 0, 2, 3)),
-+                    n_stream, n_embd * n_tokens);
 +        }
          const auto & l = model.layers[il];
          auto * cur      = read(l.hc_attn_read, l.attn_norm, il);

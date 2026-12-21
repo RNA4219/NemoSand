@@ -21,8 +21,11 @@ from engram_graft import (
     dequantize_q8_0_row,
     engram_signed_sqrt_gate,
     fold_linear_projection_stdlib,
+    grade_selective_factual_answer,
     match_shared_vocabulary,
+    resolve_three_phase_schedule,
     shuffle_in_bucket,
+    summarize_selective_risk_coverage,
 )
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -192,6 +195,9 @@ def test_shared_vocab_matching_and_cli_execution() -> None:
     d2 = json.loads(p2.stdout)
     assert d2["mxfp4_m4_sparse_omni100"]["grafted_acc"] == 0.18
     assert d2["mxfp4_m4_sparse_omni100"]["shuffled_acc"] == 0.14
+    assert d2["v02_kernel_and_selective_audit"]["warm_fetch_speedup_x"] == 80.21
+    assert d2["v02_kernel_and_selective_audit"]["cache_max_delta_logit"] == 0.0
+    assert d2["v02_kernel_and_selective_audit"]["union_mx1_and_3phase_aaii128_correct"] == 78
 
 
 def test_zero_private_leaks_across_repository() -> None:
@@ -233,3 +239,110 @@ def test_deploy_templates_and_auto_init_patch_contract() -> None:
     assert "NEMOSAND_TAU0=0.05" in svc
     assert "NEMOSAND_SMASK=0,0,1" in svc
     assert "nc_engram_maybe_auto_init" in diff
+
+
+def test_h4_three_phase_schedule_and_prompt_anchored_bridge() -> None:
+    pieces = {
+        10: b"ISO",
+        11: b" C23",
+        12: b"?",
+        20: b" noisy",
+        21: b" thought",
+        30: b"The",
+        31: b" nonterminal",
+    }
+    encoded_inputs: list[bytes] = []
+
+    def donor_bpe(raw: bytes) -> list[int]:
+        encoded_inputs.append(raw)
+        return [100 + b for b in raw[:8]]
+
+    # Sequence: <s>(1) [INST](3) ISO(10) C23(11) ?(12) [/INST](4) [THINK](34) noisy(20) thought(21) [/THINK](35) The(30) nonterminal(31)
+    seq = [1, 3, 10, 11, 12, 4, 34, 20, 21, 35, 30, 31]
+
+    # Mode 0 (v0.1.0 hard stop): first token after [/THINK] (pos=10) only sees b"The"
+    br0 = CausalCrossTokenizerBridge(
+        recipient_decode_piece=lambda t: pieces[t],
+        recipient_is_control=lambda t: t < 10 or t in (34, 35),
+        donor_encode_utf8=donor_bpe,
+        window_tokens=6,
+        think_bridge_mode=0,
+    )
+    dead0, _ = br0.donor_suffix_ids(seq, pos=10)
+    assert not dead0 and encoded_inputs[-1] == b"The"
+
+    # Mode 2 (prompt-anchored post-[/THINK]): pos=10 jumps over [THINK]..[/THINK] to prompt tail b"ISO C23?\nThe"!
+    br2 = CausalCrossTokenizerBridge(
+        recipient_decode_piece=lambda t: pieces[t],
+        recipient_is_control=lambda t: t < 10 or t in (34, 35),
+        donor_encode_utf8=donor_bpe,
+        window_tokens=6,
+        think_bridge_mode=2,
+    )
+    p_prompt, _, _ = br2.classify_token_phase(seq, pos=4)
+    p_think, _, _ = br2.classify_token_phase(seq, pos=8)
+    p_ans, open_p, close_p = br2.classify_token_phase(seq, pos=10)
+    assert (p_prompt, p_think, p_ans) == (0, 1, 2)
+    assert open_p == 6 and close_p == 9
+
+    dead2, _ = br2.donor_suffix_ids(seq, pos=10)
+    assert not dead2 and encoded_inputs[-1] == b"ISO C23?\nThe"
+
+    # Multi-turn check: second turn prompt [INST](3) ISO(10) must reset back to Phase 0!
+    seq_turn2 = seq + [2, 3, 10]
+    p_turn2, _, _ = br2.classify_token_phase(seq_turn2, pos=len(seq_turn2) - 1)
+    assert p_turn2 == 0
+
+    assert resolve_three_phase_schedule(0) == (0.80, 0.05)
+    assert resolve_three_phase_schedule(1) == (0.30, 0.07)
+    assert resolve_three_phase_schedule(2) == (0.80, 0.05)
+
+
+def test_h5_hot_row_cache_bit_exactness_and_h6_smooth_gate(tmp_path: pathlib.Path) -> None:
+    header = b"GGUF" + b"\x00" * 188
+    rows_raw = bytearray(header)
+    for row_idx in range(4):
+        scale_f16 = struct.pack("<e", 0.125 * (row_idx + 1))
+        for blk in range(8):
+            qs = bytes(((j * 3 + blk - 10) & 0xFF) for j in range(32))
+            rows_raw.extend(scale_f16 + qs)
+    fpath = tmp_path / "cached_q8.gguf_file"
+    fpath.write_bytes(bytes(rows_raw))
+
+    with EngramMmapTable(fpath, data_offset=192, num_rows=4, head_dim=256, cache_slots=0) as uncached, \
+         EngramMmapTable(fpath, data_offset=192, num_rows=4, head_dim=256, cache_slots=16) as cached:
+        a1 = uncached.get_row(2)
+        b1 = cached.get_row(2)
+        b2 = cached.get_row(2)
+        assert a1 == b1 == b2
+        assert cached.cache_misses == 1 and cached.cache_hits == 1
+
+    # Smooth-step gate attenuates below tau and preserves full dynamic range above tau without 40x compression skew
+    g_low = apply_sparse_gate_threshold(0.01, tau=0.05, smooth_temp=0.01)
+    g_mid = apply_sparse_gate_threshold(0.06, tau=0.05, smooth_temp=0.01)
+    g_high = apply_sparse_gate_threshold(0.35, tau=0.05, smooth_temp=0.01)
+    assert g_low < 0.001
+    assert g_mid > 0.04  # vs ReLU-shift 0.010 (4x better signal retention on moderate p95 hits!)
+    assert math.isclose(g_high, 0.35, rel_tol=1e-4)
+
+
+def test_h7_selective_risk_coverage_dual_abstention_grading() -> None:
+    # Curly U+2019 apostrophe prose refusal after CoT
+    cot_prose_refusal = (
+        "[THINK]I don't know the exact credit enhancement figure. Do not guess.[/THINK]"
+        "I\u2019m not certain of the exact credit enhancement percentage and would want to verify it."
+    )
+    g = grade_selective_factual_answer(cot_prose_refusal, "17.4%")
+    assert g["strict_verdict"] == "incorrect"
+    assert g["semantic_verdict"] == "abstain"
+
+    g_kw = grade_selective_factual_answer("[THINK]Unsure.[/THINK]ABSTAIN", "17.4%")
+    assert g_kw["strict_verdict"] == "abstain" and g_kw["semantic_verdict"] == "abstain"
+
+    g_ok = grade_selective_factual_answer("[THINK]C23 grammar.[/THINK]The nonterminal is `attribute-specifier-sequence`.", "attribute-specifier-sequence")
+    assert g_ok["strict_verdict"] == "correct" and g_ok["semantic_verdict"] == "correct"
+
+    rc = summarize_selective_risk_coverage(["correct", "abstain", "incorrect", "abstain"])
+    assert rc["coverage"] == 0.5
+    assert rc["selective_risk"] == 0.5
+    assert rc["omniscience_score"] == 0.0
