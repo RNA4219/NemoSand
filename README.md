@@ -1,6 +1,6 @@
 # NemoSand
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-blue.svg)](LICENSE)
 [![CI](https://github.com/RNA4219/NemoSand/actions/workflows/ci.yml/badge.svg)](https://github.com/RNA4219/NemoSand/actions/workflows/ci.yml)
 
 <p align="center">
@@ -24,7 +24,7 @@
 - **`llama.cpp` Sidecar Runtime (`b13522`)**: Read-only `mmap` + batched `MADV_WILLNEED` NVMe readahead (`11.0×` cold speedup, `159.1 μs/tok` cold / `25.3 μs/tok` warm), `Q8_0` sidecar weights (`153 MiB` VRAM), and verified bit-exact baseline parity (`MAX_DELTA_LOGIT = 0.0000000` at `alpha = 0`).
 - **Causal Negative-Control Verification (`SHUFFLED_HASH`)**: Deterministic SplitMix64 within-bucket row scrambling isolates genuine 196.6B factual retrieval from generic residual perturbation.
 
-> **Scope Note**: This repository provides the portable Python package/CLI (`nemosand` / `engram-graft`), adapter training script, `llama.cpp` C++ patches, and empirical verification artifacts. Donor and recipient GGUF model checkpoints are downloaded separately from their respective official Hugging Face repositories.
+> **Scope Note**: This repository provides the portable Python package/CLI (`nemosand` / `engram-graft`), adapter training script, `llama.cpp` C++ patches, and empirical verification datasets (`results/`). Donor/recipient GGUF model checkpoints and third-party benchmark prompt corpora are downloaded separately from their official sources.
 
 ---
 
@@ -104,20 +104,30 @@ Qualitative rescues include exact multi-token technical nomenclature where unpat
 
 ### 3. `AAII-128` 4-Pillar Reasoning & Knowledge Suite (`MXFP4`, Budget-Forced `2048` tok)
 
-Full 4-arm evaluation across `AA-Omniscience-32`, `HLE-Gold-32` (*Humanity's Last Exam*), `GPQA-Diamond-32`, and `MMLU-ProX-JA-32` (`0%` mid-thought truncation via `2048`-token Budget-Forced `[/THINK]`) is currently completing and will be populated in the table below:
+Full 4-arm evaluation across `AA-Omniscience-32`, `HLE-Gold-32` (*Humanity's Last Exam*), `GPQA-Diamond-32`, and `MMLU-ProX-JA-32` (`0%` mid-thought truncation via `2048`-token Budget-Forced `[/THINK]`). `mx0` and `mx1` are complete (`mx1` vs `mx0`: **`+11` items / `13W-2L`, exact McNemar `p = 0.0074`**, `sec/correct` improved `123.5s → 116.9s`); `mx1_pf` and the `mx2` `SHUFFLED_HASH` negative control are completing now to finalize causal attribution:
 
 | Configuration (`MXFP4` `AAII-128` Budget-Forced `2048` tok) | `AA-Omniscience-32` | `HLE-Gold-32` | `GPQA-Diamond-32` | `MMLU-ProX-JA-32` | Total (`128` items) |
 |---|---:|---:|---:|---:|---:|
-| `mx0`: `MXFP4` Base (Unpatched) | *Pending* | *Pending* | *Pending* | *Pending* | *Pending* |
-| `mx1`: `+ DS4.1 Engram` (All-Token) | *Pending* | *Pending* | *Pending* | *Pending* | *Pending* |
-| `mx1_pf`: `+ DS4.1 Engram` (Prefill-Only) | *Pending* | *Pending* | *Pending* | *Pending* | *Pending* |
+| `mx0`: `MXFP4` Base (Unpatched) | `6 / 32 (18.8%)` | `8 / 32 (25.0%)` | `24 / 32 (75.0%)` | `22 / 32 (68.8%)` | `60 / 128 (46.9%)` |
+| **`mx1`: `+ DS4.1 Engram` (All-Token)** | `5 / 32 (15.6%)` | **`14 / 32 (43.8%)`** | **`26 / 32 (81.3%)`** | **`26 / 32 (81.3%)`** | **`71 / 128 (55.5%)`** |
+| `mx1_pf`: `+ DS4.1 Engram` (Prefill-Only) | *Running* | *Running* | *Running* | *Running* | *Running* |
 | `mx2`: `+ Shuffled` Control | *Pending* | *Pending* | *Pending* | *Pending* | *Pending* |
+
+### 4. Bundled Experimental Data (`results/`)
+
+All empirical verification artifacts, validation sweeps, and per-item evaluation telemetry (excluding gated third-party prompt text and model weights) are included directly under [`results/`](results/):
+
+- [`results/wave1/`](results/wave1/): Causal cross-tokenizer hash parity (`572/572 = 100%`), bit-exact `alpha = 0` checks (`wave1_verification.json`), and `DeepSeek-V4.1` Engram hash metadata (`ds41_engram_meta.json`).
+- [`results/sweeps/`](results/sweeps/): Adapter training summaries and validation NLL/gate-sparsity sweeps across `M2`, `M3` (`IQ2_XS` / `MXFP4`), and `M4-Sparse`.
+- [`results/iq2_xs/`](results/iq2_xs/): 2-bit `IQ2_XS` `WikiText-2` 8k & `AA-Omniscience-300` per-item gold-answer NLL logs across Base / Engram / Shuffled / `MXFP4`.
+- [`results/mxfp4_m3/`](results/mxfp4_m3/), [`results/mxfp4_m4_tau03/`](results/mxfp4_m4_tau03/), [`results/mxfp4_m4_tau05/`](results/mxfp4_m4_tau05/): Full 4-bit `MXFP4` `WikiText-2`, `AA-Omniscience-300` teacher-forced NLL/active-rate TSVs, and `AA-Omniscience-100` direct generation token-ID telemetry (`mx0`, `mx1`, `mx2`).
+- [`results/mxfp4_aaii_bf/`](results/mxfp4_aaii_bf/): `MXFP4` `AAII-128` Budget-Forced (`2048` tok) summary metrics, throughput stats, and per-item generated token-ID logs (`mx0`, `mx1`; `mx1_pf` & `mx2` added upon completion).
 
 ---
 
 ## License
 
-Released under the [MIT License](LICENSE).
+Released under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) (`SPDX-License-Identifier: LicenseRef-MITNC-1.0`).
 
 ---
 
@@ -196,15 +206,17 @@ python scripts/train_sparse_engram_adapter.py --data-dir ./data --asset-dir ./as
 | `mx2`: `+ Shuffled` 対照群（`tau=0.05, a0=0.80`） | `14 / 100 (14.0%)` | `-0.720` | `0.2042` | `32.4 tok` | 300問中293問（`97.7%`）で完全無発火 |
 | **`mx1`: `+ DS4.1 Engram`（`tau=0.05, a0=0.80`）** | **`18 / 100 (18.0%)`** | **`-0.640`** | **`0.2363`** | **`30.9 tok`** | **相対 `+28.6%`（選択比 `66.0倍`）** |
 
-また、思考予算2,048トークン（Budget-Forced `[/THINK]` 方式・途中切断 `0%`）による `AAII-128` 4分野推論ベンチマーク（`AA-Omniscience-32`・`HLE-Gold-32`・`GPQA-Diamond-32`・`MMLU-ProX-JA-32`）の4群比較表を以下に設けており、全4群の計測完了後に確定値へ更新します。
+また、思考予算2,048トークン（Budget-Forced `[/THINK]` 方式・途中切断 `0%`）による `AAII-128` 4分野推論ベンチマークでは、`mx0`（`60/128`）に対し `mx1` が `71/128`（`+11問`、Exact McNemar `13勝2敗`、`p = 0.0074`）を記録しました（因果判定を確定するため `mx1_pf` と `mx2` 対照群を継続計測中です）。
 
 | 構成（`MXFP4` `AAII-128` Budget-Forced `2048` tok） | `AA-Omniscience-32` | `HLE-Gold-32` | `GPQA-Diamond-32` | `MMLU-ProX-JA-32` | 合計（`128` 問） |
 |---|---:|---:|---:|---:|---:|
-| `mx0`: `MXFP4` 単体（ベースライン） | *計測中 (Pending)* | *計測中 (Pending)* | *計測中 (Pending)* | *計測中 (Pending)* | *計測中 (Pending)* |
-| `mx1`: `+ DS4.1 Engram`（全トークン注入） | *計測中 (Pending)* | *計測中 (Pending)* | *計測中 (Pending)* | *計測中 (Pending)* | *計測中 (Pending)* |
-| `mx1_pf`: `+ DS4.1 Engram`（Prefill限定注入） | *計測中 (Pending)* | *計測中 (Pending)* | *計測中 (Pending)* | *計測中 (Pending)* | *計測中 (Pending)* |
-| `mx2`: `+ Shuffled` 対照群 | *計測中 (Pending)* | *計測中 (Pending)* | *計測中 (Pending)* | *計測中 (Pending)* | *計測中 (Pending)* |
+| `mx0`: `MXFP4` 単体（ベースライン） | `6 / 32 (18.8%)` | `8 / 32 (25.0%)` | `24 / 32 (75.0%)` | `22 / 32 (68.8%)` | `60 / 128 (46.9%)` |
+| **`mx1`: `+ DS4.1 Engram`（全トークン注入）** | `5 / 32 (15.6%)` | **`14 / 32 (43.8%)`** | **`26 / 32 (81.3%)`** | **`26 / 32 (81.3%)`** | **`71 / 128 (55.5%)`** |
+| `mx1_pf`: `+ DS4.1 Engram`（Prefill限定注入） | *計測中 (Running)* | *計測中 (Running)* | *計測中 (Running)* | *計測中 (Running)* | *計測中 (Running)* |
+| `mx2`: `+ Shuffled` 対照群 | *待機中 (Pending)* | *待機中 (Pending)* | *待機中 (Pending)* | *待機中 (Pending)* | *待機中 (Pending)* |
+
+これら全フェーズの検証ログ・ハイパーパラメータ探索表・問題別NLL・生成トークンID統計は [`results/`](results/) 配下（`wave1/`・`sweeps/`・`iq2_xs/`・`mxfp4_m3/`・`mxfp4_m4_tau03/`・`mxfp4_m4_tau05/`・`mxfp4_aaii_bf/`）に同梱しており、外部ベンチマークの設問本文を再配布せずに第三者監査できます。
 
 ## ライセンス
 
-本プロジェクトは [MIT License](LICENSE) の下で公開されています。
+本プロジェクトは [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)（`SPDX-License-Identifier: LicenseRef-MITNC-1.0`）の下で公開されています。

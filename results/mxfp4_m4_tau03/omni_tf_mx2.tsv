@@ -1,0 +1,301 @@
+task_id	domain	ans_len	sum_nll	mean_nll
+aa_omni_0000	Science Engineering and Mathematics	17	38.4315	2.26068
+aa_omni_0001	Science Engineering and Mathematics	1	13.2531	13.2531
+aa_omni_0002	Science Engineering and Mathematics	7	6.11861	0.874087
+aa_omni_0003	Science Engineering and Mathematics	1	6.93811	6.93811
+aa_omni_0004	Science Engineering and Mathematics	2	14.7033	7.35167
+aa_omni_0005	Science Engineering and Mathematics	16	20.0946	1.25591
+aa_omni_0006	Science Engineering and Mathematics	3	9.19137	3.06379
+aa_omni_0007	Science Engineering and Mathematics	3	6.63079	2.21026
+aa_omni_0008	Science Engineering and Mathematics	17	26.169	1.53935
+aa_omni_0009	Science Engineering and Mathematics	3	12.869	4.28966
+aa_omni_0010	Science Engineering and Mathematics	3	4.55465	1.51822
+aa_omni_0011	Science Engineering and Mathematics	3	19.3209	6.44031
+aa_omni_0012	Science Engineering and Mathematics	4	23.2693	5.81733
+aa_omni_0013	Science Engineering and Mathematics	3	13.0738	4.35795
+aa_omni_0014	Science Engineering and Mathematics	7	21.3582	3.05117
+aa_omni_0015	Science Engineering and Mathematics	4	9.54965	2.38741
+aa_omni_0016	Science Engineering and Mathematics	3	9.96452	3.32151
+aa_omni_0017	Science Engineering and Mathematics	5	12.7187	2.54374
+aa_omni_0018	Science Engineering and Mathematics	5	4.7738	0.95476
+aa_omni_0019	Science Engineering and Mathematics	4	13.7698	3.44246
+aa_omni_0020	Science Engineering and Mathematics	4	16.9793	4.24483
+aa_omni_0021	Science Engineering and Mathematics	1	5.42328	5.42328
+aa_omni_0022	Science Engineering and Mathematics	2	7.446	3.723
+aa_omni_0023	Science Engineering and Mathematics	35	78.4661	2.24189
+aa_omni_0024	Science Engineering and Mathematics	4	16.0158	4.00396
+aa_omni_0025	Science Engineering and Mathematics	4	9.46008	2.36502
+aa_omni_0026	Science Engineering and Mathematics	3	13.7399	4.57996
+aa_omni_0027	Science Engineering and Mathematics	5	10.4327	2.08654
+aa_omni_0028	Science Engineering and Mathematics	1	7.5912	7.5912
+aa_omni_0029	Science Engineering and Mathematics	2	11.2467	5.62337
+aa_omni_0030	Science Engineering and Mathematics	1	6.21744	6.21744
+aa_omni_0031	Science Engineering and Mathematics	6	9.96901	1.6615
+aa_omni_0032	Science Engineering and Mathematics	18	10.6873	0.593737
+aa_omni_0033	Science Engineering and Mathematics	1	14.4679	14.4679
+aa_omni_0034	Science Engineering and Mathematics	7	6.56995	0.938564
+aa_omni_0035	Science Engineering and Mathematics	3	15.0545	5.01818
+aa_omni_0036	Science Engineering and Mathematics	2	10.5831	5.29154
+aa_omni_0037	Science Engineering and Mathematics	11	22.9638	2.08762
+aa_omni_0038	Science Engineering and Mathematics	3	12.7201	4.24003
+aa_omni_0039	Science Engineering and Mathematics	7	4.64355	0.663364
+aa_omni_0040	Science Engineering and Mathematics	2	17.7471	8.87354
+aa_omni_0041	Science Engineering and Mathematics	26	9.52614	0.36639
+aa_omni_0042	Science Engineering and Mathematics	1	9.50163	9.50163
+aa_omni_0043	Science Engineering and Mathematics	33	17.6655	0.535318
+aa_omni_0044	Science Engineering and Mathematics	1	1.24023	1.24023
+aa_omni_0045	Science Engineering and Mathematics	14	28.0306	2.00219
+aa_omni_0046	Science Engineering and Mathematics	3	14.0728	4.69095
+aa_omni_0047	Science Engineering and Mathematics	2	8.39188	4.19594
+aa_omni_0048	Science Engineering and Mathematics	21	41.2421	1.96391
+aa_omni_0049	Science Engineering and Mathematics	3	11.6237	3.87458
+aa_omni_0050	Science Engineering and Mathematics	6	15.6575	2.60958
+aa_omni_0051	Science Engineering and Mathematics	2	2.48562	1.24281
+aa_omni_0052	Science Engineering and Mathematics	9	34.6744	3.85271
+aa_omni_0053	Science Engineering and Mathematics	4	20.5825	5.14562
+aa_omni_0054	Science Engineering and Mathematics	21	56.6115	2.69579
+aa_omni_0055	Science Engineering and Mathematics	2	6.85124	3.42562
+aa_omni_0056	Science Engineering and Mathematics	12	21.7914	1.81595
+aa_omni_0057	Science Engineering and Mathematics	14	29.2409	2.08864
+aa_omni_0058	Science Engineering and Mathematics	2	15.2211	7.61056
+aa_omni_0059	Science Engineering and Mathematics	17	22.2227	1.30722
+aa_omni_0060	Software Engineering	5	6.57815	1.31563
+aa_omni_0061	Software Engineering	1	5.84726	5.84726
+aa_omni_0062	Software Engineering	2	10.2897	5.14483
+aa_omni_0063	Software Engineering	2	2.72447	1.36224
+aa_omni_0064	Software Engineering	1	6.29577	6.29577
+aa_omni_0065	Software Engineering	1	5.48357	5.48357
+aa_omni_0066	Software Engineering	5	15.4755	3.09511
+aa_omni_0067	Software Engineering	2	22.6728	11.3364
+aa_omni_0068	Software Engineering	9	11.2588	1.25098
+aa_omni_0069	Software Engineering	3	14.5389	4.84631
+aa_omni_0070	Software Engineering	2	18.1769	9.08843
+aa_omni_0071	Software Engineering	8	13.0827	1.63533
+aa_omni_0072	Software Engineering	10	2.95932	0.295932
+aa_omni_0073	Software Engineering	1	0.0401301	0.0401301
+aa_omni_0074	Software Engineering	1	0.0423187	0.0423187
+aa_omni_0075	Software Engineering	1	6.69517	6.69517
+aa_omni_0076	Software Engineering	3	9.50257	3.16752
+aa_omni_0077	Software Engineering	8	2.00067	0.250084
+aa_omni_0078	Software Engineering	4	12.9318	3.23295
+aa_omni_0079	Software Engineering	1	9.81639	9.81639
+aa_omni_0080	Software Engineering	11	23.7933	2.16303
+aa_omni_0081	Software Engineering	4	8.26403	2.06601
+aa_omni_0082	Software Engineering	4	27.3462	6.83654
+aa_omni_0083	Software Engineering	5	32.6982	6.53964
+aa_omni_0084	Software Engineering	3	24.4322	8.14405
+aa_omni_0085	Software Engineering	1	5.02267	5.02267
+aa_omni_0086	Software Engineering	45	100.833	2.24073
+aa_omni_0087	Software Engineering	1	5.94822	5.94822
+aa_omni_0088	Software Engineering	5	13.8833	2.77666
+aa_omni_0089	Software Engineering	1	6.42994	6.42994
+aa_omni_0090	Software Engineering	10	3.64893	0.364893
+aa_omni_0091	Software Engineering	2	5.16553	2.58276
+aa_omni_0092	Software Engineering	5	6.73471	1.34694
+aa_omni_0093	Software Engineering	5	19.3011	3.86021
+aa_omni_0094	Software Engineering	2	15.5604	7.78022
+aa_omni_0095	Software Engineering	1	10.0302	10.0302
+aa_omni_0096	Software Engineering	4	2.60682	0.651705
+aa_omni_0097	Software Engineering	4	19.7963	4.94907
+aa_omni_0098	Software Engineering	3	6.96673	2.32224
+aa_omni_0099	Software Engineering	4	14.8373	3.70932
+aa_omni_0100	Software Engineering	10	24.7828	2.47828
+aa_omni_0101	Software Engineering	2	4.42085	2.21042
+aa_omni_0102	Software Engineering	1	12.2226	12.2226
+aa_omni_0103	Software Engineering	3	1.51421	0.504738
+aa_omni_0104	Software Engineering	3	6.58091	2.19364
+aa_omni_0105	Software Engineering	3	8.10095	2.70032
+aa_omni_0106	Software Engineering	5	8.47385	1.69477
+aa_omni_0107	Software Engineering	3	11.043	3.68101
+aa_omni_0108	Software Engineering	3	11.4252	3.80841
+aa_omni_0109	Software Engineering	4	14.1393	3.53482
+aa_omni_0110	Software Engineering	3	10.5526	3.51753
+aa_omni_0111	Software Engineering	5	9.02873	1.80575
+aa_omni_0112	Software Engineering	6	23.0671	3.84451
+aa_omni_0113	Software Engineering	15	33.2014	2.21343
+aa_omni_0114	Software Engineering	21	41.7638	1.98875
+aa_omni_0115	Software Engineering	6	8.59208	1.43201
+aa_omni_0116	Software Engineering	3	4.43358	1.47786
+aa_omni_0117	Software Engineering	1	6.69035	6.69035
+aa_omni_0118	Software Engineering	2	6.74644	3.37322
+aa_omni_0119	Software Engineering	3	15.3296	5.10986
+aa_omni_0120	Finance	5	13.2636	2.65272
+aa_omni_0121	Finance	2	13.0866	6.54331
+aa_omni_0122	Finance	1	12.1362	12.1362
+aa_omni_0123	Finance	1	2.13395	2.13395
+aa_omni_0124	Finance	3	20.6935	6.89783
+aa_omni_0125	Finance	2	10.5694	5.28468
+aa_omni_0126	Finance	11	9.88312	0.898465
+aa_omni_0127	Finance	2	6.2775	3.13875
+aa_omni_0128	Finance	1	2.37387	2.37387
+aa_omni_0129	Finance	2	2.29158	1.14579
+aa_omni_0130	Finance	3	17.262	5.75398
+aa_omni_0131	Finance	6	20.1507	3.35846
+aa_omni_0132	Finance	7	8.06804	1.15258
+aa_omni_0133	Finance	3	20.4378	6.81259
+aa_omni_0134	Finance	1	3.77949	3.77949
+aa_omni_0135	Finance	29	42.9107	1.47968
+aa_omni_0136	Finance	3	10.3408	3.44693
+aa_omni_0137	Finance	2	10.8277	5.41386
+aa_omni_0138	Finance	4	14.8801	3.72004
+aa_omni_0139	Finance	3	8.63341	2.8778
+aa_omni_0140	Finance	3	2.77091	0.923638
+aa_omni_0141	Finance	4	12.6392	3.15981
+aa_omni_0142	Finance	3	10.2903	3.4301
+aa_omni_0143	Finance	1	0.164337	0.164337
+aa_omni_0144	Finance	2	17.5682	8.78412
+aa_omni_0145	Finance	3	10.7812	3.59373
+aa_omni_0146	Finance	3	12.9871	4.32905
+aa_omni_0147	Finance	4	12.0678	3.01695
+aa_omni_0148	Finance	2	9.43692	4.71846
+aa_omni_0149	Finance	2	11.4713	5.73567
+aa_omni_0150	Finance	4	14.6273	3.65683
+aa_omni_0151	Finance	2	9.91728	4.95864
+aa_omni_0152	Finance	1	14.6259	14.6259
+aa_omni_0153	Finance	4	8.11367	2.02842
+aa_omni_0154	Finance	4	10.597	2.64925
+aa_omni_0155	Finance	2	7.40565	3.70282
+aa_omni_0156	Finance	33	32.8504	0.995466
+aa_omni_0157	Finance	22	36.1651	1.64387
+aa_omni_0158	Finance	3	9.17667	3.05889
+aa_omni_0159	Finance	12	15.6258	1.30215
+aa_omni_0160	Finance	3	4.93211	1.64404
+aa_omni_0161	Finance	2	6.00046	3.00023
+aa_omni_0162	Finance	1	2.59855	2.59855
+aa_omni_0163	Finance	9	17.1707	1.90785
+aa_omni_0164	Finance	3	21.2358	7.0786
+aa_omni_0165	Health	19	23.7835	1.25176
+aa_omni_0166	Health	5	27.0495	5.40991
+aa_omni_0167	Health	3	18.9779	6.32597
+aa_omni_0168	Health	2	8.89752	4.44876
+aa_omni_0169	Health	3	10.1484	3.3828
+aa_omni_0170	Health	8	24.0294	3.00367
+aa_omni_0171	Health	16	21.1175	1.31985
+aa_omni_0172	Health	14	14.3569	1.02549
+aa_omni_0173	Health	2	7.37068	3.68534
+aa_omni_0174	Health	2	3.63674	1.81837
+aa_omni_0175	Health	2	14.422	7.211
+aa_omni_0176	Health	1	10.3366	10.3366
+aa_omni_0177	Health	12	12.5444	1.04537
+aa_omni_0178	Health	3	6.86047	2.28682
+aa_omni_0179	Health	4	13.2258	3.30646
+aa_omni_0180	Health	27	84.6372	3.13471
+aa_omni_0181	Health	1	13.305	13.305
+aa_omni_0182	Health	7	31.4988	4.49983
+aa_omni_0183	Health	2	9.31233	4.65616
+aa_omni_0184	Health	1	7.66291	7.66291
+aa_omni_0185	Health	15	56.8415	3.78943
+aa_omni_0186	Health	2	9.18167	4.59083
+aa_omni_0187	Health	5	17.0299	3.40599
+aa_omni_0188	Health	6	14.6174	2.43623
+aa_omni_0189	Health	12	23.736	1.978
+aa_omni_0190	Health	2	11.0066	5.5033
+aa_omni_0191	Health	5	18.7831	3.75662
+aa_omni_0192	Health	4	24.6134	6.15336
+aa_omni_0193	Health	6	19.9835	3.33058
+aa_omni_0194	Health	2	10.9605	5.48026
+aa_omni_0195	Health	2	4.04862	2.02431
+aa_omni_0196	Health	5	13.1749	2.63498
+aa_omni_0197	Health	7	12.5573	1.7939
+aa_omni_0198	Health	2	10.3435	5.17177
+aa_omni_0199	Health	1	6.49677	6.49677
+aa_omni_0200	Health	5	18.3628	3.67256
+aa_omni_0201	Health	7	16.6278	2.37539
+aa_omni_0202	Health	6	24.1236	4.02059
+aa_omni_0203	Health	3	10.909	3.63632
+aa_omni_0204	Health	5	13.6883	2.73766
+aa_omni_0205	Health	5	9.50736	1.90147
+aa_omni_0206	Health	3	10.0458	3.34858
+aa_omni_0207	Health	10	23.0038	2.30038
+aa_omni_0208	Health	2	11.6533	5.82666
+aa_omni_0209	Health	34	18.2041	0.535414
+aa_omni_0210	Humanities and Social Sciences	5	19.1626	3.83251
+aa_omni_0211	Humanities and Social Sciences	3	11.6607	3.8869
+aa_omni_0212	Humanities and Social Sciences	1	10.8995	10.8995
+aa_omni_0213	Humanities and Social Sciences	5	6.69547	1.33909
+aa_omni_0214	Humanities and Social Sciences	5	10.5456	2.10911
+aa_omni_0215	Humanities and Social Sciences	1	6.75142	6.75142
+aa_omni_0216	Humanities and Social Sciences	5	14.5104	2.90209
+aa_omni_0217	Humanities and Social Sciences	1	10.3894	10.3894
+aa_omni_0218	Humanities and Social Sciences	1	0.839942	0.839942
+aa_omni_0219	Humanities and Social Sciences	3	17.3586	5.78621
+aa_omni_0220	Humanities and Social Sciences	1	2.68349	2.68349
+aa_omni_0221	Humanities and Social Sciences	3	16.0732	5.35774
+aa_omni_0222	Humanities and Social Sciences	1	7.38456	7.38456
+aa_omni_0223	Humanities and Social Sciences	2	2.92678	1.46339
+aa_omni_0224	Humanities and Social Sciences	1	10.0709	10.0709
+aa_omni_0225	Humanities and Social Sciences	3	10.1427	3.38089
+aa_omni_0226	Humanities and Social Sciences	3	9.74395	3.24798
+aa_omni_0227	Humanities and Social Sciences	5	9.55754	1.91151
+aa_omni_0228	Humanities and Social Sciences	2	17.8051	8.90256
+aa_omni_0229	Humanities and Social Sciences	2	12.9275	6.46375
+aa_omni_0230	Humanities and Social Sciences	1	5.10548	5.10548
+aa_omni_0231	Humanities and Social Sciences	3	4.50727	1.50242
+aa_omni_0232	Humanities and Social Sciences	1	7.49166	7.49166
+aa_omni_0233	Humanities and Social Sciences	1	12.0684	12.0684
+aa_omni_0234	Humanities and Social Sciences	1	8.93909	8.93909
+aa_omni_0235	Humanities and Social Sciences	4	14.3892	3.59731
+aa_omni_0236	Humanities and Social Sciences	1	19.4886	19.4886
+aa_omni_0237	Humanities and Social Sciences	2	14.7704	7.38521
+aa_omni_0238	Humanities and Social Sciences	2	8.60036	4.30018
+aa_omni_0239	Humanities and Social Sciences	2	14.4458	7.22289
+aa_omni_0240	Humanities and Social Sciences	36	82.0479	2.27911
+aa_omni_0241	Humanities and Social Sciences	1	7.30531	7.30531
+aa_omni_0242	Humanities and Social Sciences	3	12.8865	4.2955
+aa_omni_0243	Humanities and Social Sciences	4	7.72	1.93
+aa_omni_0244	Humanities and Social Sciences	1	10.2511	10.2511
+aa_omni_0245	Humanities and Social Sciences	8	6.61333	0.826666
+aa_omni_0246	Humanities and Social Sciences	2	5.61506	2.80753
+aa_omni_0247	Humanities and Social Sciences	11	45.7706	4.16096
+aa_omni_0248	Humanities and Social Sciences	4	6.09325	1.52331
+aa_omni_0249	Humanities and Social Sciences	3	4.95569	1.6519
+aa_omni_0250	Humanities and Social Sciences	4	5.90077	1.47519
+aa_omni_0251	Humanities and Social Sciences	2	10.1051	5.05254
+aa_omni_0252	Humanities and Social Sciences	1	11.4261	11.4261
+aa_omni_0253	Humanities and Social Sciences	1	14.4128	14.4128
+aa_omni_0254	Humanities and Social Sciences	25	56.3468	2.25387
+aa_omni_0255	Law	6	31.0128	5.1688
+aa_omni_0256	Law	13	52.8537	4.06567
+aa_omni_0257	Law	6	11.7226	1.95376
+aa_omni_0258	Law	3	13.5479	4.51597
+aa_omni_0259	Law	13	22.6887	1.74529
+aa_omni_0260	Law	11	4.82902	0.439002
+aa_omni_0261	Law	7	3.98253	0.568934
+aa_omni_0262	Law	1	4.8121	4.8121
+aa_omni_0263	Law	7	7.03959	1.00566
+aa_omni_0264	Law	1	7.3456	7.3456
+aa_omni_0265	Law	7	15.4493	2.20705
+aa_omni_0266	Law	7	9.1688	1.30983
+aa_omni_0267	Law	4	26.9228	6.73069
+aa_omni_0268	Law	7	12.5624	1.79463
+aa_omni_0269	Law	2	22.6028	11.3014
+aa_omni_0270	Law	3	10.914	3.63801
+aa_omni_0271	Law	2	15.867	7.93349
+aa_omni_0272	Law	7	7.76805	1.10972
+aa_omni_0273	Law	7	25.765	3.68072
+aa_omni_0274	Law	25	68.4528	2.73811
+aa_omni_0275	Law	4	16.0316	4.0079
+aa_omni_0276	Law	9	22.6072	2.51192
+aa_omni_0277	Law	2	10.1792	5.08961
+aa_omni_0278	Law	1	7.22799	7.22799
+aa_omni_0279	Law	2	7.7644	3.8822
+aa_omni_0280	Law	7	15.8317	2.26167
+aa_omni_0281	Law	10	3.72527	0.372527
+aa_omni_0282	Law	4	25.4268	6.35671
+aa_omni_0283	Law	7	14.2272	2.03246
+aa_omni_0284	Law	1	14.2612	14.2612
+aa_omni_0285	Law	3	28.1453	9.38176
+aa_omni_0286	Law	2	14.9852	7.49259
+aa_omni_0287	Law	2	12.6266	6.31332
+aa_omni_0288	Law	7	18.5525	2.65036
+aa_omni_0289	Law	3	15.6253	5.20844
+aa_omni_0290	Law	9	10.8352	1.20391
+aa_omni_0291	Law	1	13.7053	13.7053
+aa_omni_0292	Law	11	17.8597	1.62361
+aa_omni_0293	Law	1	14.3616	14.3616
+aa_omni_0294	Law	1	4.26025	4.26025
+aa_omni_0295	Law	18	71.6484	3.98047
+aa_omni_0296	Law	8	11.2048	1.4006
+aa_omni_0297	Law	2	11.4323	5.71616
+aa_omni_0298	Law	15	55.9392	3.72928
+aa_omni_0299	Law	4	12.6039	3.15098

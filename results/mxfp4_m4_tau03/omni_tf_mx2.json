@@ -1,0 +1,3 @@
+{
+  "arm": "mx2", "n_items": 300, "ans_tokens": 1681, "tok_nll": 2.68845, "item_nll": 4.22598, "elapsed_s": 61.0147, "hash_us_tok": 9.86, "deq_us_tok": 162.413, "up_us_tok": 1.37649
+}

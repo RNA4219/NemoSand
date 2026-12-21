@@ -1,0 +1,3 @@
+{
+  "arm": "mx0", "n_tasks": 100, "pf_tps": 749.723, "dc_tps": 22.9911, "mean_gen": 32.01, "pf_ms": 11632.3, "dc_ms": 139228, "hash_us_tok": 0, "deq_us_tok": 0, "up_us_tok": 0
+}

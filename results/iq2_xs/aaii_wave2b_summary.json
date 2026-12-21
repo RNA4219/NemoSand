@@ -1,0 +1,181 @@
+{
+  "wt2_8k": {
+    "arm0": {
+      "arm": "arm0",
+      "tokens": 8188,
+      "nll": 1.98027,
+      "ppl": 7.24468,
+      "elapsed_s": 25.221
+    },
+    "arm1": {
+      "arm": "arm1",
+      "tokens": 8188,
+      "nll": 1.97747,
+      "ppl": 7.22446,
+      "elapsed_s": 17.4704
+    },
+    "arm2": {
+      "arm": "arm2",
+      "tokens": 8188,
+      "nll": 1.97945,
+      "ppl": 7.23873,
+      "elapsed_s": 17.2222
+    },
+    "arm3": {
+      "arm": "arm3",
+      "tokens": 8188,
+      "nll": 1.94464,
+      "ppl": 6.99108,
+      "elapsed_s": 16.2005
+    }
+  },
+  "aa_omni_tf_300": {
+    "arms": {
+      "arm0": {
+        "arm": "arm0",
+        "n_items": 300,
+        "ans_tokens": 1681,
+        "tok_nll": 2.89989,
+        "item_nll": 4.36708,
+        "elapsed_s": 91.5573,
+        "hash_us_tok": 0,
+        "deq_us_tok": 0,
+        "up_us_tok": 0
+      },
+      "arm1": {
+        "arm": "arm1",
+        "n_items": 300,
+        "ans_tokens": 1681,
+        "tok_nll": 2.89613,
+        "item_nll": 4.35202,
+        "elapsed_s": 50.336,
+        "hash_us_tok": 9.41468,
+        "deq_us_tok": 178.886,
+        "up_us_tok": 1.16468
+      },
+      "arm2": {
+        "arm": "arm2",
+        "n_items": 300,
+        "ans_tokens": 1681,
+        "tok_nll": 2.89944,
+        "item_nll": 4.36744,
+        "elapsed_s": 49.5057,
+        "hash_us_tok": 9.6846,
+        "deq_us_tok": 148.297,
+        "up_us_tok": 1.25481
+      },
+      "arm3": {
+        "arm": "arm3",
+        "n_items": 300,
+        "ans_tokens": 1681,
+        "tok_nll": 2.65807,
+        "item_nll": 4.15175,
+        "elapsed_s": 57.2751,
+        "hash_us_tok": 0,
+        "deq_us_tok": 0,
+        "up_us_tok": 0
+      }
+    },
+    "paired": {
+      "arm1_vs_arm0": {
+        "n": 300,
+        "mean_delta_nll": -0.015057,
+        "a_wins": 152,
+        "b_wins": 148,
+        "t_stat": -0.946,
+        "sign_test_p": 0.862527
+      },
+      "arm1_vs_arm2": {
+        "n": 300,
+        "mean_delta_nll": -0.015419,
+        "a_wins": 153,
+        "b_wins": 147,
+        "t_stat": -1.053,
+        "sign_test_p": 0.772887
+      },
+      "arm2_vs_arm0": {
+        "n": 300,
+        "mean_delta_nll": 0.000362,
+        "a_wins": 147,
+        "b_wins": 153,
+        "t_stat": 0.023,
+        "sign_test_p": 0.772887
+      },
+      "arm3_vs_arm0": {
+        "n": 300,
+        "mean_delta_nll": -0.215329,
+        "a_wins": 170,
+        "b_wins": 130,
+        "t_stat": -2.829,
+        "sign_test_p": 0.024182
+      },
+      "arm3_vs_arm1": {
+        "n": 300,
+        "mean_delta_nll": -0.200272,
+        "a_wins": 170,
+        "b_wins": 130,
+        "t_stat": -2.782,
+        "sign_test_p": 0.024182
+      }
+    }
+  },
+  "aaii_128": {
+    "arm0": {
+      "total": 128,
+      "correct": 45,
+      "accuracy": 0.3516,
+      "by_bench": {
+        "aa_omniscience": {
+          "n": 32,
+          "correct": 9,
+          "incorrect": 23,
+          "abstain": 0,
+          "accuracy": 0.2812,
+          "mean_gen": 479.9,
+          "truncated": 26,
+          "hes": 43,
+          "omniscience_score": -0.4375
+        },
+        "hle_gold": {
+          "n": 32,
+          "correct": 6,
+          "incorrect": 26,
+          "abstain": 0,
+          "accuracy": 0.1875,
+          "mean_gen": 1450.8,
+          "truncated": 29,
+          "hes": 153
+        },
+        "gpqa_diamond": {
+          "n": 32,
+          "correct": 8,
+          "incorrect": 24,
+          "abstain": 0,
+          "accuracy": 0.25,
+          "mean_gen": 1465.1,
+          "truncated": 29,
+          "hes": 190
+        },
+        "mmlu_prox_ja": {
+          "n": 32,
+          "correct": 22,
+          "incorrect": 10,
+          "abstain": 0,
+          "accuracy": 0.6875,
+          "mean_gen": 665.3,
+          "truncated": 12,
+          "hes": 53
+        }
+      },
+      "pf_tps": 968.877,
+      "dc_tps": 31.7787,
+      "mean_gen": 1015.29,
+      "wall_s": 4116.52,
+      "sec_per_correct": 91.478,
+      "hash_us_tok": 0,
+      "deq_us_tok": 0,
+      "up_us_tok": 0
+    }
+  },
+  "mcnemar_aaii128": {}
+}

@@ -7,7 +7,7 @@ name = "engram-graft"
 version = "0.1.0"
 description = "Zero-copy cross-tokenizer, cross-model conditional memory (Engram) grafting onto frozen LLMs"
 readme = "README.md"
-license = { text = "MIT" }
+license = { text = "LicenseRef-MITNC-1.0" }
 requires-python = ">=3.10"
 authors = [{ name = "RNA4219" }]
 keywords = ["llm", "engram", "conditional-memory", "moe", "gguf", "llama-cpp", "cross-tokenizer"]

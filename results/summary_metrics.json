@@ -65,5 +65,29 @@
     "true_mean_gen_tokens": 30.9,
     "wins_vs_base": 5,
     "losses_vs_base": 1
+  },
+  "mxfp4_aaii_128_budget_forced_2048": {
+    "status": "in_progress_mx0_mx1_complete",
+    "mx0_base": {
+      "correct": 60,
+      "total": 128,
+      "accuracy": 0.4688,
+      "forced": 58,
+      "mean_gen": 1294.73,
+      "dc_tps": 22.4351,
+      "sec_per_correct": 123.523
+    },
+    "mx1_engram_all_token": {
+      "correct": 71,
+      "total": 128,
+      "accuracy": 0.5547,
+      "forced": 52,
+      "mean_gen": 1250.56,
+      "dc_tps": 19.3613,
+      "sec_per_correct": 116.858,
+      "mcnemar_vs_mx0_wins": 13,
+      "mcnemar_vs_mx0_losses": 2,
+      "mcnemar_vs_mx0_p_exact": 0.007385
+    }
   }
 }

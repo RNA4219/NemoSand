@@ -1,0 +1,119 @@
+{
+  "arms": {
+    "mx0": {
+      "total": 128,
+      "correct": 60,
+      "accuracy": 0.4688,
+      "forced": 58,
+      "by_bench": {
+        "aa_omniscience": {
+          "n": 32,
+          "correct": 6,
+          "incorrect": 20,
+          "abstain": 6,
+          "accuracy": 0.1875,
+          "forced": 10,
+          "mean_gen": 1043.9,
+          "hes": 62,
+          "omniscience_score": -0.4375
+        },
+        "hle_gold": {
+          "n": 32,
+          "correct": 8,
+          "incorrect": 24,
+          "abstain": 0,
+          "accuracy": 0.25,
+          "forced": 27,
+          "mean_gen": 1933.6,
+          "hes": 83
+        },
+        "gpqa_diamond": {
+          "n": 32,
+          "correct": 24,
+          "incorrect": 8,
+          "abstain": 0,
+          "accuracy": 0.75,
+          "forced": 14,
+          "mean_gen": 1388.2,
+          "hes": 53
+        },
+        "mmlu_prox_ja": {
+          "n": 32,
+          "correct": 22,
+          "incorrect": 10,
+          "abstain": 0,
+          "accuracy": 0.6875,
+          "forced": 7,
+          "mean_gen": 813.2,
+          "hes": 21
+        }
+      },
+      "pf_tps": 1071.88,
+      "dc_tps": 22.4351,
+      "mean_gen": 1294.73,
+      "wall_s": 7411.39,
+      "sec_per_correct": 123.523
+    },
+    "mx1": {
+      "total": 128,
+      "correct": 71,
+      "accuracy": 0.5547,
+      "forced": 52,
+      "by_bench": {
+        "aa_omniscience": {
+          "n": 32,
+          "correct": 5,
+          "incorrect": 24,
+          "abstain": 3,
+          "accuracy": 0.1562,
+          "forced": 9,
+          "mean_gen": 949.0,
+          "hes": 43,
+          "omniscience_score": -0.5938
+        },
+        "hle_gold": {
+          "n": 32,
+          "correct": 14,
+          "incorrect": 18,
+          "abstain": 0,
+          "accuracy": 0.4375,
+          "forced": 25,
+          "mean_gen": 1910.3,
+          "hes": 68
+        },
+        "gpqa_diamond": {
+          "n": 32,
+          "correct": 26,
+          "incorrect": 6,
+          "abstain": 0,
+          "accuracy": 0.8125,
+          "forced": 13,
+          "mean_gen": 1329.5,
+          "hes": 59
+        },
+        "mmlu_prox_ja": {
+          "n": 32,
+          "correct": 26,
+          "incorrect": 6,
+          "abstain": 0,
+          "accuracy": 0.8125,
+          "forced": 5,
+          "mean_gen": 813.5,
+          "hes": 23
+        }
+      },
+      "pf_tps": 895.185,
+      "dc_tps": 19.3613,
+      "mean_gen": 1250.56,
+      "wall_s": 8296.95,
+      "sec_per_correct": 116.858
+    }
+  },
+  "mcnemar": {
+    "mx1_vs_mx0": {
+      "a_only": 13,
+      "b_only": 2,
+      "p_exact": 0.007385
+    }
+  }
+}
