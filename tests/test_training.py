@@ -70,6 +70,26 @@ def test_reject_missing_rows_and_segments(captures):
         data.align_splits(ds, {}, mx)
 
 
+def test_reject_byte_offset_mismatch_duplicate_bends_and_truncated_bin(captures, tmp_path):
+    ds, iq, mx = captures
+    # F-03a: 1-byte prompt prefix offset (teacher ends at 5, student ends at 4) must be rejected
+    ds_shift = {"s": {**ds["s"], "bends": np.array([0xFFFFFFFF, 2, 3, 5], dtype="<u4")}}
+    with pytest.raises(ValueError, match="final byte ends differ"):
+        data.align_splits(ds_shift, iq, mx)
+
+    # F-03b: duplicate non-sentinel bend in teacher must be rejected
+    ds_dup = {"s": {**ds["s"], "bends": np.array([0xFFFFFFFF, 2, 2, 4], dtype="<u4")}}
+    with pytest.raises(ValueError, match="non-monotonic or duplicate"):
+        data.align_splits(ds_dup, iq, mx)
+
+    # F-10: truncated binary file during trailing seek must raise ValueError
+    raw_mx = (tmp_path / "mx").read_bytes()
+    trunc = tmp_path / "mx_trunc"
+    trunc.write_bytes(raw_mx[:-4])
+    with pytest.raises(ValueError, match="truncated file"):
+        data.read_nc_bin(trunc)
+
+
 def test_m5_trust_region_bound_overrides_rms_floor():
     pytest.importorskip("torch")
     from scripts.train_m5_kl_adapter import trust_region_scale

@@ -20,8 +20,8 @@
 ## Key Capabilities
 
 - **Causal UTF-8 suffix bridge**. The original 8-token bridge matched all 24 heads at 572 sampled boundaries. A token can end inside a character. The bridge now skips that lookup and resumes once the character is complete.
-- **Shared Lexical + Readout Subspace Alignment (`80,349` anchors on this pair)**: Anchors the cross-model linear projection ($5120 \to 3072$) across exact byte-matched shared vocabulary tokens (`80,349` tokens for `DeepSeek-V4.1` $\to$ `NemoChonk`, `tok_embd` Top-1 nearest-neighbor accuracy **`98.97%`**, untied `LM Head` readout Top-1 accuracy **`80.37%`**) folded directly into a single runtime projection matrix (`W_grafted = P @ W_donor`).
-- **`llama.cpp` Sidecar Runtime (`b13522`)**: Read-only `mmap` + batched `MADV_WILLNEED` NVMe readahead (`11.0×` cold speedup, `159.1 μs/tok` cold / `25.3 μs/tok` warm), `Q8_0` sidecar weights (`153 MiB` VRAM), and verified bit-exact baseline parity (`MAX_DELTA_LOGIT = 0.0000000` at `alpha = 0`).
+- **Shared Lexical + Readout Subspace Alignment (`80,349` anchors on this pair)**: Anchors the cross-model linear projection ($5120 \to 3072$) across exact byte-matched shared vocabulary tokens (`80,349` tokens for `DeepSeek-V4.1` $\to$ `NemoChonk`; on a `2,048`-anchor evaluation slice, `M3` reaches **`98.97%`** `tok_embd` Top-1 / `69.63–79.98%` `LM Head` Top-1, while deployed `M4-Sparse` reaches **`96.29%`** `tok_embd` Top-1 / **`80.37%`** untied `LM Head` Top-1) folded directly into a single runtime projection matrix (`W_grafted = P @ W_donor`).
+- **`llama.cpp` Sidecar Runtime (`b13522`)**: Read-only `mmap` + batched `MADV_WILLNEED` NVMe readahead (Wave-1 `wave1_verification.json`: `336.63 μs/tok` cold / `19.96 μs/tok` warm total sidecar overhead, `323.55 → 7.73 μs/tok` dequant), `Q8_0` sidecar weights (`153 MiB` VRAM), and verified bit-exact baseline parity (`MAX_DELTA_LOGIT = 0.0000000` at `alpha = 0`).
 - **Shuffled control**. SplitMix64 scrambles rows within each bucket. Both the gate and the value depend on those rows, so this comparison alone cannot identify factual transfer.
 
 > **Scope Note**: This repository provides the portable Python package/CLI (`nemosand` / `engram-graft`), adapter training script, `llama.cpp` C++ patches, and empirical verification datasets (`results/`). The donor and recipient model checkpoints used in our experiments and server deployment are downloaded from the following Hugging Face repositories:
@@ -94,7 +94,7 @@ python scripts/train_sparse_engram_adapter.py \
 
 Older companion extractors could lose a carry when rounding to FP16. Apply [capture_fp16.diff](patches/capture_fp16.diff) with `git -C /path/to/capture-tools apply /path/to/NemoSand/patches/capture_fp16.diff` to the external `extract_ds41_teacher.cpp` and `extract_nano_student.cpp` sources. Rebuild with the updated runtime patches and regenerate both splits for DS41, Nano IQ2 and Nano MXFP4. Reading the old files cannot recover the lost values.
 
-M4 and M5 check Nano token IDs and byte ends and discard zero rows from skipped lookups. They calibrate value scales on training data and still use validation for gate checkpoint selection. Published weights and results below predate these fixes. The `prefill_only` heuristic treats a single position per sequence as decode. Singleton prompts and multi-token speculative decoding remain ambiguous.
+M4 and M5 check Nano token IDs and byte ends and discard zero rows from skipped lookups. They calibrate value scales on training data and still use validation for gate checkpoint selection (M5 Stage-B computes its training gate signal from the validation-selected Stage-A checkpoint). Published weights and results below predate these fixes. The `prefill_only` heuristic treats a single position per sequence as decode. Singleton prompts, chunked prefills whose final `ubatch` has length 1 (`prompt_len % n_ubatch == 1`), and multi-token speculative decoding remain ambiguous.
 
 ---
 
@@ -103,7 +103,7 @@ M4 and M5 check Nano token IDs and byte ends and discard zero rows from skipped 
 Naive linear hidden-state regression across heterogeneous models fails due to tokenizer hash lock-in, stream interference on multi-stream Hyper-Connection (`mHC`) backbones, and background projection leakage on ordinary grammar tokens. Our architecture resolves each failure mode cleanly:
 
 1. **Zero-Copy Causal UTF-8 Suffix Bridge**: Instead of rebuilding or copying a 208.9 GB hash table (which drops unseen N-grams and explodes memory), we decode an 8-token causal UTF-8 suffix from the recipient stream, retokenize into the donor's canonical `engram.token_map`, and execute the exact 64-bit XOR-multiply-prime-mod lookup on CPU in `6.46 μs/token`.
-2. **Shallow Lexical-Anchor Insertion (`Layer 1` vs `Layer 14`)**: At mid-network (`Layer 14`), divergent architectural mixers (`MLA` vs Householder-3 `GDP` SSM) rotate representations out of alignment ($R^2 = 0.333$). Immediately after token embedding (`Layer 1`), both models remain anchored to a universal lexical basis ($R^2 = 0.618$), where `80,349` byte-identical shared tokens align `tok_embd` at `98.97%` Top-1 and untied `LM Head` unembeddings at `80.37%` Top-1.
+2. **Shallow Lexical-Anchor Insertion (`Layer 1` vs `Layer 14`)**: At mid-network (`Layer 14`), divergent architectural mixers (`MLA` vs Householder-3 `GDP` SSM) rotate representations out of alignment ($R^2 = 0.333$). Immediately after token embedding (`Layer 1`), both models remain anchored to a universal lexical basis ($R^2 = 0.618$), where `80,349` byte-identical shared tokens align `tok_embd` at `98.97%` Top-1 (`M3`, `2,048`-anchor slice) and `M4-Sparse` aligns `tok_embd` at `96.29%` Top-1 and untied `LM Head` unembeddings at `80.37%` Top-1 (`2,048`-anchor slice).
 3. **Post-Sigmoid `mHC` Trunk Isolation**: In `NemoChonk-Nano-95B`, `Layer 1`'s three `mHC` streams have sharply asymmetric RMS norms `[0.0189, 0.0142, 0.9570]` (`cos(1, 2) = -0.1089`). Because `DeepSeek-V4.1`'s signed-sqrt gate evaluates `dot = 0` to `sigmoid(10^-3) ≈ 0.50025` (half-open!), zeroing gate weights causes runaway `0.536` injection into the two low-RMS leading streams (`Streams 0–1`). Applying `stream_mask = {0, 0, 1}` **post-sigmoid** isolates injection strictly to the `99.9%`-energy trunk (`Stream 2`).
 4. **Sparse gating** uses `max(0, gate - 0.05)`. The historical [validation sweep](results/sweeps/val_sweep_m4mx.csv) recorded 216/3,290 active tokens with true hashes and 2/3,290 with shuffled hashes (108×, `m4mx`, `alpha0=0.2`). These counts apply to `engram_val`. For Omni-300, 293 identical reported NLL values between shuffled and base do not establish zero gate activity.
 
@@ -131,7 +131,7 @@ Qualitative rescues include exact multi-token technical nomenclature where unpat
 
 ### 3. `AAII-128` 4-Pillar Reasoning & Knowledge Suite (`MXFP4`, Budget-Forced `2048` tok)
 
-Full 4-arm evaluation on `AAII-128` — a 128-item suite combining 32 items each from four Artificial Analysis Intelligence Index pillars (`AA-Omniscience-32`, `HLE-Gold-32` [*Humanity's Last Exam*], `GPQA-Diamond-32`, and `MMLU-ProX-JA-32`) with `0%` mid-thought truncation via `2048`-token Budget-Forced `[/THINK]`. Total accuracy climbs monotonically across all four arms: **`mx0` Base (`60/128`, `46.9%`) $\to$ `mx2` `SHUFFLED_HASH` Control (`64/128`, `50.0%`, `p = 0.2188` vs `mx0`) $\to$ `mx1_pf` Prefill-Only (`67/128`, `52.3%`) $\to$ `mx1` All-Token (`71/128`, `55.5%`, `+8.6 pp`, `13W-2L` vs `mx0`, exact McNemar `p = 0.0074`; `10W-3L` vs `mx2`, `p = 0.0923`)**. While `mx2` (`SHUFFLED_HASH`) increases mean generation length (`1294.7 → 1321.9` tok), hesitation markers (`219 → 231`), and DGX Spark wall-clock time per correct answer (`123.5s → 136.5s`, `+10.5%` slower), `mx1` improves all three reasoning pillars (`HLE-Gold-32` `8→14` [`1.75×`], `GPQA-Diamond-32` `24→26`, `MMLU-ProX-JA-32` `22→26`, while `AA-Omniscience-32` edged from `6→5`), cuts forced cutoffs (`58→52`) and hesitations (`219→193`), and reduces wall-clock time per correct answer to **`116.9s`** (`-5.3%` faster than `mx0`, `-14.4%` faster than `mx2`). Total recorded prefill and decode time increased from 7,411 s to 8,297 s. The time per correct answer uses a different denominator.
+Full 4-arm evaluation on `AAII-128` — a 128-item suite combining 32 items each from four Artificial Analysis Intelligence Index pillars (`AA-Omniscience-32`, `HLE-Gold-32` [*Humanity's Last Exam*], `GPQA-Diamond-32`, and `MMLU-ProX-JA-32`) with `0%` mid-thought truncation via `2048`-token Budget-Forced `[/THINK]`. Total accuracy climbs monotonically across all four arms: **`mx0` Base (`60/128`, `46.9%`) $\to$ `mx2` `SHUFFLED_HASH` Control (`64/128`, `50.0%`, `p = 0.2188` vs `mx0`) $\to$ `mx1_pf` Prefill-Only (`67/128`, `52.3%`) $\to$ `mx1` All-Token (`71/128`, `55.5%`, `+8.6 pp`, `13W-2L` vs `mx0`, exact McNemar `p = 0.0074`; `10W-3L` vs `mx2`, `p = 0.0923`)**. While `mx2` (`SHUFFLED_HASH`) increases mean generation length (`1294.7 → 1321.9` tok), hesitation markers (`219 → 231`), and DGX Spark wall-clock time per correct answer (`123.5s → 136.5s`, `+10.5%` slower), `mx1` improves all three reasoning pillars (`HLE-Gold-32` `8→14` [`1.75×`], `GPQA-Diamond-32` `24→26`, `MMLU-ProX-JA-32` `22→26`, while `AA-Omniscience-32` edged from `6→5`), cuts forced cutoffs (`58→52`) and hesitations (`219→193`), and reduces wall-clock time per correct answer to **`116.9s`** (`-5.4%` vs `mx0` unrounded [`116.86s` vs `123.52s`], `-14.4%` vs `mx2`). Total recorded prefill and decode time increased from `7,411 s` (`mx0`) to `8,297 s` (`mx1`). The time per correct answer uses a different denominator.
 
 | Configuration (`MXFP4` `AAII-128` Budget-Forced `2048` tok) | `AA-Omniscience-32` | `HLE-Gold-32` | `GPQA-Diamond-32` | `MMLU-ProX-JA-32` | Total (`128` items) | Mean Gen | Sec / Correct ↓ |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -144,7 +144,7 @@ Full 4-arm evaluation on `AAII-128` — a 128-item suite combining 32 items each
 
 All empirical verification artifacts, validation sweeps, and per-item evaluation telemetry (excluding gated third-party prompt text and model weights) are included directly under [`results/`](results/):
 
-- [`results/wave1/`](results/wave1/): Causal cross-tokenizer hash parity (`572/572 = 100%`), bit-exact `alpha = 0` checks (`wave1_verification.json`), and `DeepSeek-V4.1` Engram hash metadata (`ds41_engram_meta.json`).
+- [`results/summary_metrics.json`](results/summary_metrics.json) & [`results/wave1/`](results/wave1/): Summary bridge metrics (`572/572` causal cross-tokenizer hash parity, `6.46 μs/tok` hash lookup, `80,349` shared anchors), Wave-1 bit-exact `alpha = 0` & cold/warm sidecar latency checks (`wave1_verification.json`), and `DeepSeek-V4.1` Engram hash metadata (`ds41_engram_meta.json`).
 - [`results/sweeps/`](results/sweeps/): Adapter training summaries and validation NLL/gate-sparsity sweeps across `M2`, `M3` (`IQ2_XS` / `MXFP4`), and `M4-Sparse`.
 - [`results/iq2_xs/`](results/iq2_xs/): 2-bit `IQ2_XS` `WikiText-2` 8k & `AA-Omniscience-300` per-item gold-answer NLL logs across Base / Engram / Shuffled / `MXFP4`.
 - [`results/mxfp4_m3/`](results/mxfp4_m3/), [`results/mxfp4_m4_tau03/`](results/mxfp4_m4_tau03/), [`results/mxfp4_m4_tau05/`](results/mxfp4_m4_tau05/): Full 4-bit `MXFP4` `WikiText-2`, `AA-Omniscience-300` teacher-forced NLL TSVs, and `AA-Omniscience-100` direct generation token-ID telemetry (`mx0`, `mx1`, `mx2`).
@@ -239,16 +239,16 @@ python scripts/train_sparse_engram_adapter.py --data-dir ./data --asset-dir ./as
 推論用の差分も最新版を適用したうえで、DS41・Nano IQ2・Nano MXFP4の訓練用と検証用の活性記録を取り直してください。
 保存時に失われた数値は、読み込み時には復元できません。
 M4とM5の学習スクリプトは、2つのNano記録のトークンIDとバイト終端を照合し、参照を保留したゼロ行を除外します。
-値のスケールは訓練データから決め、ゲートの重みの選択には検証データを使います。
+値のスケールは訓練データから決め、ゲートの重みの選択には検証データを使います（M5のStage-Bは、検証データで選んだStage-Aのゲート重みから訓練時のゲート信号を算出します）。
 公開済みの重みと以下の評価結果は、これらの修正より前のものです。
-`prefill_only` は系列ごとに1位置だけのバッチを生成とみなすため、単一トークンの入力と複数トークンの投機的生成では判定が曖昧になります。
+`prefill_only` は系列ごとに1位置だけのバッチを生成とみなすため、単一トークンの入力、最終チャンクが1トークンになる分割プレフィル（`prompt_len % n_ubatch == 1`）、および複数トークンの投機的生成では判定が曖昧になります。
 
 ## 仕組み
 
 異なるモデル間で条件付き記憶をそのまま線形射影すると、トークナイザ不一致・多ストリーム構成モデルでのストリーム干渉・通常語での背景ノイズ漏れの3点が障壁になるため、本実装では次の4つの設計要素を採用しています。
 
 1. 直近8トークンのバイト列をドナーの語彙（`engram.token_map` 129,280語）で再分割する因果UTF-8終端ブリッジは、既存の標本572か所すべてで24ヘッドが一致し、文字の途中で終わる位置では参照を保留して、その文字が完成した時点で再開します。
-2. 中盤層（`Layer 14`、`R^2 = 0.333`）ではモデル固有の回転で基底が崩れるのに対し、最浅層 `Layer 1` では80,349語の完全一致語彙により `tok_embd` Top-1 `98.97%`・出力 `LM Head` Top-1 `80.37%` の線形翻訳が成立します。
+2. 中盤層（`Layer 14`、`R^2 = 0.333`）ではモデル固有の回転で基底が崩れるのに対し、最浅層 `Layer 1` では80,349語の完全一致語彙を基準とする2,048語評価スライスで、`M3` が `tok_embd` Top-1 `98.97%`、採用版の `M4-Sparse` が `tok_embd` Top-1 `96.29%`・出力 `LM Head` Top-1 `80.37%` の線形翻訳を達成しています。
 3. `NemoChonk` の `Layer 1` は3ストリームのRMS強度が `[0.0189, 0.0142, 0.9570]` と非対称で内積ゼロが `sigmoid(10^-3) ≈ 0.50025` となるため、シグモイド後に `stream_mask = {0, 0, 1}` を掛けてRMSの小さい先頭2ストリームへの干渉を遮断し、主幹（`Stream 2`）のみへ注入しています。
 4. `M4-Sparse` は `max(0, gate - 0.05)` のハード閾値を使い、旧版の[検証記録](results/sweeps/val_sweep_m4mx.csv)では `engram_val` の3,290トークン中、通常参照で216件、撹拌時に2件が発火しました（選択比108倍、`m4mx`、`alpha0=0.2`）。なお、Omni-300で撹拌時とベースのNLL記録値が一致した293問については、ゲートが閉じていたかどうかを判定できません。
 
@@ -269,8 +269,8 @@ M4とM5の学習スクリプトは、2つのNano記録のトークンIDとバイ
 Artificial Analysis Intelligence Index準拠の4分野各32問から成る `AAII-128` 評価（思考予算2,048トークン・途中切断 `0%`）では、合計正答数が `mx0`（`60/128`）→ `SHUFFLED_HASH` 対照群の `mx2`（`64/128`）→ Prefill限定注入の `mx1_pf`（`67/128`）→ 全トークン注入の `mx1`（`71/128`）と全4群で単調に向上しました。
 Exact McNemar検定でも、`mx2` は `mx0` 比で非有意（`5勝1敗`・`p = 0.2188`）にとどまる一方、`mx1` は `mx0` 比 `13勝2敗`（`p = 0.0074`）の有意な向上を示し、`mx2` に対しても `10勝3敗`（`p = 0.0923`）と上回っています。
 分野別では推論3分野（`HLE-Gold-32`・`GPQA-Diamond-32`・`MMLU-ProX-JA-32`）すべてが改善した一方、`AA-Omniscience-32` は `6/32` から `5/32` へ低下しました。
-DGX Spark実測での1正答あたり所要時間は、`mx2` 対照群が生成長と言い淀み語（`Wait`・`Actually` 等）の増加で `mx0` の `123.5秒` から `136.5秒`（`+10.5%`）へ悪化した一方、`mx1` では `116.9秒`（`mx0` 比 `-5.3%`・`mx2` 比 `-14.4%`）へ短縮しています。
-ただし、全128問の入力処理と生成にかかった合計時間は7,411秒から8,297秒へ増加しました。
+DGX Spark実測での1正答あたり所要時間は、`mx2` 対照群が生成長と言い淀み語（`Wait`・`Actually` 等）の増加で `mx0` の `123.5秒` から `136.5秒`（`+10.5%`）へ悪化した一方、`mx1` では `116.9秒`（非丸め換算で `mx0` 比 `-5.4%`・`mx2` 比 `-14.4%`）へ短縮しています。
+ただし、全128問の入力処理と生成にかかった合計時間は `mx0` の7,411秒から `mx1` の8,297秒へ増加しました。
 
 | 構成（`MXFP4` `AAII-128` Budget-Forced `2048` tok） | `AA-Omniscience-32` | `HLE-Gold-32` | `GPQA-Diamond-32` | `MMLU-ProX-JA-32` | 合計（`128` 問） | 平均生成長 | 1正答あたり秒 ↓ |
 |---|---:|---:|---:|---:|---:|---:|---:|

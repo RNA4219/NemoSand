@@ -260,7 +260,6 @@ def main() -> None:
 
         # 3. Balanced Layer-1 + Readout Base Translator A0 (shifted toward Layer-1 Stream-2 vs M4's 0.50 W_out rotation)
         x_ds_tr_n = rms_norm(x_ds_tr.mean(1))
-        x_ds_va_n = rms_norm(x_ds_va.mean(1))
         du_ds_tr_n = rms_norm((lo_ds_tr - x_ds_tr).mean(1))
         du_ds_va_n = rms_norm((lo_ds_va - x_ds_va).mean(1))
         du_mx2_tr_n = rms_norm(du_mx2_tr)
@@ -343,13 +342,15 @@ def main() -> None:
         on_manifold_ratio = float((v_proj_va.pow(2).sum() / v_raw_va.pow(2).sum().clamp(min=1e-12)).item())
 
         # Trust-Region RMS Calibration:
-        # Calibrate base scale so at reference alpha=0.50 and active rectified gate (tau=0.06, T_g=0.008),
-        # the 99th-percentile update ||alpha * f_rect(g) * v|| / ||x_mx[:,2]|| <= 0.18.
+        # Calibrate base scale over ACTIVE tokens (f_ref > 0) so at reference alpha=0.50 and
+        # rectified gate (tau=0.06, T_g=0.008), the 99th-percentile active update ratio <= 0.18
+        # even when fewer than 1% of training tokens fire.
         v_raw_tr = u_ds_tr_c @ w_align_m5
         x2_tr_norm = x2_tr.norm(dim=-1).clamp(min=1e-4)
         f_ref = rectified_smooth_gate(g_mx_tr, tau=0.06, temp=0.008)
         raw_ratios = (0.50 * f_ref * v_raw_tr.norm(dim=-1)) / x2_tr_norm
-        p99_raw = float(torch.quantile(raw_ratios, 0.99).item())
+        active_ratios = raw_ratios[f_ref > 0]
+        p99_raw = float(torch.quantile(active_ratios, 0.99).item()) if active_ratios.numel() > 0 else 0.0
         # Also compute M4-comparable RMS scale for reference
         target_rms = float(du_mx2_tr.pow(2).mean().sqrt().item())
         v_tr_rms = float(v_raw_tr.pow(2).mean().sqrt().item())

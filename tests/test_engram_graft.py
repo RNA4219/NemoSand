@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import math
+import os
 import pathlib
 import re
 import struct
@@ -121,6 +122,40 @@ def test_incomplete_utf8_skips_only_the_partial_position(text: str) -> None:
     assert encoded == [raw]
 
 
+def test_utf8_left_edge_window_slice_mode2_and_rfc3629_bounds() -> None:
+    # F-01: window_tokens=8 slicing "🍵🍶!" at pos=8 must strip orphaned leading continuation bytes
+    raw = "🍵🍶!".encode("utf-8")  # 4 + 4 + 1 = 9 bytes
+    seen: list[bytes] = []
+    br0 = CausalCrossTokenizerBridge(
+        recipient_decode_piece=lambda t: bytes([t]),
+        recipient_is_control=lambda t: False,
+        donor_encode_utf8=lambda b: seen.append(b) or list(b),
+        window_tokens=8,
+        think_bridge_mode=0,
+    )
+    dead, ids = br0.donor_suffix_ids(raw, 8)
+    assert not dead
+    expected = "🍶!".encode("utf-8")
+    assert seen[-1] == expected and ids == list(expected)
+
+    # F-02: Mode 2 prompt ending mid-codepoint (0xE8) before [/INST][THINK]a[/THINK]b must trim incomplete prompt byte
+    seen2: list[bytes] = []
+    vocab = {100: b"\xe8", 101: b"a", 102: b"b"}
+    br2 = CausalCrossTokenizerBridge(
+        recipient_decode_piece=lambda t: vocab[t],
+        recipient_is_control=lambda t: t < 100,
+        donor_encode_utf8=lambda b: seen2.append(b) or list(b),
+        window_tokens=8,
+        think_bridge_mode=2,
+    )
+    dead2, _ = br2.donor_suffix_ids([3, 100, 4, 34, 101, 35, 102], 6)
+    assert not dead2 and seen2[-1] == b"b"
+
+    # F-08: RFC 3629 illegal overlongs, UTF-16 surrogates, and >U+10FFFF must be rejected
+    for illegal in (b"\xe0\x80\x80", b"\xed\xa0\x80", b"\xf0\x80\x80\x80", b"\xf4\x90\x80\x80"):
+        assert br0.donor_suffix_ids(illegal, len(illegal) - 1) == (True, [])
+
+
 def test_causal_cross_tokenizer_bridge_byte_equivalence() -> None:
     # Different subword splits producing identical byte boundary at end of sequence
     recip_a = {10: b"Import", 11: b"-", 12: b"attribut", 13: b"ing"}
@@ -219,9 +254,14 @@ def test_shared_vocab_matching_and_cli_execution() -> None:
     pairs = match_shared_vocabulary(donor, recip)
     assert pairs == [(10, 500, b" sequence"), (12, 900, b"Goby\xc3\xb4")]
 
+    cli_env = dict(os.environ)
+    src_path = str(REPO_ROOT / "src")
+    cli_env["PYTHONPATH"] = f"{src_path}{os.pathsep}{cli_env['PYTHONPATH']}" if cli_env.get("PYTHONPATH") else src_path
+
     p1 = subprocess.run(
         [sys.executable, "-m", "engram_graft", "hash-demo"],
         cwd=str(REPO_ROOT),
+        env=cli_env,
         capture_output=True,
         text=True,
         check=True,
@@ -232,6 +272,7 @@ def test_shared_vocab_matching_and_cli_execution() -> None:
     p2 = subprocess.run(
         [sys.executable, "-m", "engram_graft", "audit-results", "--results-dir", "results"],
         cwd=str(REPO_ROOT),
+        env=cli_env,
         capture_output=True,
         text=True,
         check=True,
@@ -397,15 +438,30 @@ def test_h5_hot_row_cache_bit_exactness_and_h6_smooth_gate(tmp_path: pathlib.Pat
 @pytest.mark.parametrize(("pred", "gold", "expected"), [
     ("June 16, 1902", "June 24, 1902", "incorrect"),
     ("June 24, 1902.", "June 24, 1902", "correct"),
+    ("On June 16, 1902, 24 delegates met.", "June 24, 1902", "incorrect"),
     ("Approximately 25,000–45,000 cycles per second.", "Approximately 18,000–45,000 cycles per second.", "incorrect"),
     ("Approximately 18,000–42,000 cycles per second.", "Approximately 18,000–45,000 cycles per second.", "incorrect"),
     ("Approximately 18,000–45,000 cycles per second (18–45 kHz).", "Approximately 18,000–45,000 cycles per second.", "correct"),
     ("About 190,000 personnel.", "190000", "correct"),
+    ("About 190 000 personnel.", "190,000", "correct"),
     ("The number was 1945.", "45", "incorrect"),
     ("It was 174%.", "17.4%", "incorrect"),
+    ("17.40%", "17.4%", "correct"),
+    ("approximately 17.4 million growth", "approximately 17.4% growth", "incorrect"),
+    ("5", ".5", "incorrect"),
+    ("+40 degrees Celsius temperature", "-40 degrees Celsius temperature", "incorrect"),
+    ("−40", "-40", "correct"),
+    ("Values are 0.5,100.", "0.5 and 100", "correct"),
+    ("18-45 Hz", "18–45 Hz", "correct"),
+    ("1939–1945", "1939-1945", "correct"),
+    ("In 1945, unit 1939 was disbanded.", "1939–1945", "incorrect"),
     ("[THINK]June 24, 1902[/THINK]June 16, 1902</s>", "June 24, 1902", "incorrect"),
+    ("[THINK] Maybe June 24, 1902? Wait, I have no idea...", "June 24, 1902", "incorrect"),
     ("A thread-safe context can keep final field guarantees.", "A final-field-safe context", "incorrect"),
+    ("A non-final-field-safe context.", "A final-field-safe context", "incorrect"),
     ("It is a final field safe context.", "A final-field-safe context", "correct"),
+    ("An X ray image", "X-ray", "correct"),
+    ("The party was warm.", "art war", "incorrect"),
 ])
 def test_factual_answer_preserves_numbers_and_compounds(pred: str, gold: str, expected: str) -> None:
     result = grade_selective_factual_answer(pred, gold)

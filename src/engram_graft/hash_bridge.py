@@ -152,19 +152,54 @@ class CausalCrossTokenizerBridge:
                 break
         return phase, think_open_pos, think_close_pos
 
-    def _encode_suffix(self, raw: bytes) -> tuple[bool, list[int]]:
-        # A byte-fallback piece can stop inside a character. Do not hash the
-        # tokenizer's replacement character or read ahead to finish the piece.
+    @staticmethod
+    def _strip_leading_utf8_cont(raw: bytes) -> bytes:
+        k = 0
+        n = len(raw)
+        while k < n and (raw[k] & 0xC0) == 0x80:
+            k += 1
+        return raw[k:]
+
+    @staticmethod
+    def _is_complete_utf8_end(raw: bytes) -> bool:
         if not raw:
-            return True, []
-        i = len(raw) - 1
-        while i > 0 and len(raw) - i < 4 and raw[i] & 0xC0 == 0x80:
+            return False
+        n = len(raw)
+        i = n - 1
+        while i > 0 and n - i < 4 and (raw[i] & 0xC0) == 0x80:
             i -= 1
         lead = raw[i]
-        if 0x80 <= lead < 0xC2 or lead > 0xF4:
-            return True, []
-        width = 1 if lead < 0x80 else 2 if lead < 0xE0 else 3 if lead < 0xF0 else 4
-        if len(raw) - i != width:
+        if lead < 0x80:
+            return n - i == 1
+        if lead < 0xC2 or lead > 0xF4:
+            return False
+        width = 2 if lead < 0xE0 else 3 if lead < 0xF0 else 4
+        if n - i != width:
+            return False
+        if width >= 3:
+            b1 = raw[i + 1]
+            if (lead == 0xE0 and b1 < 0xA0) or (lead == 0xED and b1 >= 0xA0):
+                return False
+            if (lead == 0xF0 and b1 < 0x90) or (lead == 0xF4 and b1 > 0x8F):
+                return False
+        return True
+
+    @classmethod
+    def _trim_incomplete_utf8_end(cls, raw: bytes) -> bytes:
+        cur = cls._strip_leading_utf8_cont(raw)
+        while cur and not cls._is_complete_utf8_end(cur):
+            n = len(cur)
+            i = n - 1
+            while i > 0 and n - i < 4 and (cur[i] & 0xC0) == 0x80:
+                i -= 1
+            cur = cur[:i]
+        return cur
+
+    def _encode_suffix(self, raw: bytes) -> tuple[bool, list[int]]:
+        # Strip orphaned continuation bytes sliced at the left window edge,
+        # and skip lookup if the trailing code point is incomplete or RFC 3629-illegal.
+        raw = self._strip_leading_utf8_cont(raw)
+        if not self._is_complete_utf8_end(raw):
             return True, []
         ids = list(self._donor_encode(raw))
         return not ids, ids
@@ -215,7 +250,11 @@ class CausalCrossTokenizerBridge:
                     prompt_pieces.append(self._decode_piece(tk))
                     p_idx -= 1
                 prompt_pieces.reverse()
-            raw = (b"".join(prompt_pieces) + b"\n" + b"".join(ans_pieces)) if prompt_pieces else b"".join(ans_pieces)
+            ans_raw = self._strip_leading_utf8_cont(b"".join(ans_pieces))
+            if not self._is_complete_utf8_end(ans_raw):
+                return True, []
+            prompt_raw = self._trim_incomplete_utf8_end(b"".join(prompt_pieces)) if prompt_pieces else b""
+            raw = (prompt_raw + b"\n" + ans_raw) if prompt_raw else ans_raw
             return self._encode_suffix(raw)
 
         # Mode 1 (or Mode 2 in Phase 0/1): newline-transparent across [THINK], [/THINK], [/INST]
@@ -238,7 +277,14 @@ class CausalCrossTokenizerBridge:
             if n_real >= self.window_tokens:
                 break
         chunks_rev.reverse()
-        raw = b"".join(chunks_rev)
+        segments = b"".join(chunks_rev).split(b"\n")
+        if len(segments) == 1:
+            return self._encode_suffix(segments[0])
+        tail = self._strip_leading_utf8_cont(segments[-1])
+        if not self._is_complete_utf8_end(tail):
+            return True, []
+        cleaned_prefix = [s for s in (self._trim_incomplete_utf8_end(seg) for seg in segments[:-1]) if s]
+        raw = b"\n".join([*cleaned_prefix, tail])
         return self._encode_suffix(raw)
 
 

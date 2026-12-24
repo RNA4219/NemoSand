@@ -29,5 +29,6 @@ Repository = "https://github.com/RNA4219/NemoSand"
 where = ["src"]
 
 [tool.pytest.ini_options]
+pythonpath = ["src", "."]
 testpaths = ["tests"]
 addopts = "-q"
