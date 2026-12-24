@@ -28,9 +28,8 @@ def mcnemar_exact_p(b_wins: int, c_losses: int) -> float:
 
 def _cmd_hash_demo(args: argparse.Namespace) -> int:
     pieces = [p.encode("utf-8") for p in args.pieces]
-    vocab_bytes = sorted({b for b in pieces})
-    byte_to_donor = {b: idx + 10 for idx, b in enumerate(vocab_bytes)}
-    token_map = list(range(max(byte_to_donor.values(), default=16) + 8))
+    # One donor ID per byte, independent of the number of recipient pieces.
+    token_map = range(10 + 256)
 
     def recip_decode(tid: int) -> bytes:
         return pieces[tid]
@@ -40,7 +39,7 @@ def _cmd_hash_demo(args: argparse.Namespace) -> int:
 
     def donor_encode(raw: bytes) -> list[int]:
         # Deterministic byte-level fallback for standalone demo
-        return [10 + (b % 64) for b in raw]
+        return [10 + b for b in raw]
 
     bridge = CausalCrossTokenizerBridge(
         recipient_decode_piece=recip_decode,
@@ -130,6 +129,8 @@ def _cmd_audit_results(args: argparse.Namespace) -> int:
             "grafted_acc": m4["true_exact_acc"],
             "relative_lift_pct": round((m4["true_exact_acc"] - m4["base_exact_acc"]) / m4["base_exact_acc"] * 100.0, 2),
             "gate_selectivity_ratio": round(m4["true_active_rate"] / m4["shuffled_active_rate"], 1),
+            "gate_rate_source": m4.get("gate_rate_source", "summary_metrics.json (unspecified split)"),
+            "mcnemar_comparator": "base",
             "mcnemar_p_two_sided": p_val,
         },
     }

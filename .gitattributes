@@ -1,0 +1,2 @@
+patches/*.diff text eol=lf
+patches/**/*.diff text eol=lf

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Sequence
 
 SEMANTIC_ABSTAIN_RE = re.compile(
@@ -32,6 +33,34 @@ def normalize_answer_text(text: str) -> str:
     return re.sub(r"[\s,、。．.!！?？`\"'\u2018\u2019「」『』()（）\[\]:;]+", "", text).lower()
 
 
+def _numbers(text: str) -> Counter[str]:
+    # Keep decimals and short day/range components. Remove only thousands separators.
+    text = re.sub(r"(?<=\d),(?=\d{3}(?:\D|$))", "", text)
+    return Counter(re.findall(r"\d+(?:\.\d+)?", text))
+
+
+def _matches_fact(answer: str, gold: str) -> bool:
+    # Punctuation stripping alone makes 17.4 look like 174, or 45 like part of 1945.
+    if not _numbers(gold) <= _numbers(answer):
+        return False
+    gold_norm = normalize_answer_text(gold)
+    if gold_norm and gold_norm in normalize_answer_text(answer):
+        return True
+    terms = re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)*", gold.lower())
+    # A compound names a single concept. Its fragments in unrelated clauses do not match.
+    if sum(len(w) >= 3 for w in re.findall(r"[a-z0-9]+", gold.lower())) < 2:
+        return False
+    lower = answer.lower()
+    for term in terms:
+        if "-" in term:
+            pattern = r"[-\s]+".join(map(re.escape, term.split("-")))
+            if not re.search(r"\b" + pattern + r"\b", lower):
+                return False
+        elif len(term) >= 3 and term not in lower:
+            return False
+    return True
+
+
 def grade_selective_factual_answer(pred_raw: str, gold: str) -> dict[str, str]:
     """Return both strict-keyword ('ABSTAIN') and semantic-refusal verdicts for an open-ended factual item."""
     cleaned = re.sub(r"^Final Answer:\s*", "", strip_thinking_block(pred_raw), flags=re.IGNORECASE).strip()
@@ -44,15 +73,7 @@ def grade_selective_factual_answer(pred_raw: str, gold: str) -> dict[str, str]:
     )
     semantic_abstain = strict_abstain or bool(SEMANTIC_ABSTAIN_RE.search(cleaned[:120]))
 
-    pred_norm = normalize_answer_text(cleaned)
-    gold_norm = normalize_answer_text(gold)
-    is_correct = False
-    if gold_norm and gold_norm in pred_norm:
-        is_correct = True
-    else:
-        gold_words = [w for w in re.findall(r"[a-z0-9]+", gold.lower()) if len(w) >= 3]
-        if len(gold_words) >= 2 and all(w in lower for w in gold_words):
-            is_correct = True
+    is_correct = _matches_fact(cleaned, gold)
 
     strict_verdict = "abstain" if strict_abstain else ("correct" if is_correct else "incorrect")
     semantic_verdict = "correct" if is_correct else ("abstain" if semantic_abstain else "incorrect")

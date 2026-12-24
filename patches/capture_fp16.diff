@@ -1,0 +1,28 @@
+diff --git a/extract_ds41_teacher.cpp b/extract_ds41_teacher.cpp
+--- a/extract_ds41_teacher.cpp
++++ b/extract_ds41_teacher.cpp
+@@ -18,9 +18,3 @@
+ static inline uint16_t f32_to_f16(float x) {
+-    uint32_t f; std::memcpy(&f, &x, 4);
+-    uint32_t s = (f >> 16) & 0x8000u;
+-    int32_t e = (int32_t)((f >> 23) & 0xffu) - 127 + 15;
+-    uint32_t m = f & 0x7fffffu;
+-    if (e <= 0) return e < -10 ? (uint16_t)s : (uint16_t)(s | (((m | 0x800000u) >> (1 - e)) + 0x1000u) >> 13);
+-    if (e >= 31) return (uint16_t)(s | 0x7c00u);
+-    return (uint16_t)(s | ((uint32_t)e << 10) | ((m + 0x1000u) >> 13));
++    return ggml_fp32_to_fp16(x);
+ }
+diff --git a/extract_nano_student.cpp b/extract_nano_student.cpp
+--- a/extract_nano_student.cpp
++++ b/extract_nano_student.cpp
+@@ -19,9 +19,3 @@
+ static inline uint16_t f32_to_f16(float x) {
+-    uint32_t f; std::memcpy(&f, &x, 4);
+-    uint32_t s = (f >> 16) & 0x8000u;
+-    int32_t e = (int32_t)((f >> 23) & 0xffu) - 127 + 15;
+-    uint32_t m = f & 0x7fffffu;
+-    if (e <= 0) return e < -10 ? (uint16_t)s : (uint16_t)(s | (((m | 0x800000u) >> (1 - e)) + 0x1000u) >> 13);
+-    if (e >= 31) return (uint16_t)(s | 0x7c00u);
+-    return (uint16_t)(s | ((uint32_t)e << 10) | ((m + 0x1000u) >> 13));
++    return ggml_fp32_to_fp16(x);
+ }

@@ -12,97 +12,22 @@ import argparse
 import json
 import math
 import os
-import struct
+
 import numpy as np
 import torch
 import torch.nn.functional as F
 
-DS_EMBD, DS_HC = 5120, 4
-NC_EMBD, NC_HC = 3072, 3
-ROW_DIM = 6144
+if __package__:
+    from .activation_data import DS_EMBD, DS_HC, NC_EMBD, NC_HC, ROW_DIM, align_splits, read_ds_bin, read_nc_bin
+else:
+    from activation_data import DS_EMBD, DS_HC, NC_EMBD, NC_HC, ROW_DIM, align_splits, read_ds_bin, read_nc_bin
+
 EPS = 1e-6
 
 RECT_GAMMA = 3.5
 RECT_S0 = 1.0 / (1.0 + math.exp(RECT_GAMMA))
 RECT_SCALE = 1.0 / (1.0 - RECT_S0)
 RECT_BIAS = -RECT_S0 / (1.0 - RECT_S0)
-
-
-def read_ds_bin(path: str) -> dict[str, dict[str, np.ndarray]]:
-    segs: dict[str, dict[str, np.ndarray]] = {}
-    with open(path, "rb") as f:
-        (ns,) = struct.unpack("<I", f.read(4))
-        for _ in range(ns):
-            (lid,) = struct.unpack("<I", f.read(4))
-            sid = f.read(lid).decode("utf-8")
-            (nt,) = struct.unpack("<I", f.read(4))
-            f.seek(nt * 4, 1)
-            bends = np.frombuffer(f.read(nt * 4), dtype=np.uint32).copy()
-            x0 = np.frombuffer(f.read(nt * DS_EMBD * DS_HC * 2), dtype=np.float16).reshape(nt, DS_HC, DS_EMBD).copy()
-            f.seek(nt * DS_EMBD * DS_HC * 2, 1)
-            lo0 = np.frombuffer(f.read(nt * DS_EMBD * DS_HC * 2), dtype=np.float16).reshape(nt, DS_HC, DS_EMBD).copy()
-            f.seek(nt * DS_EMBD * DS_HC * 2, 1)
-            dot0 = np.frombuffer(f.read(nt * DS_HC * 4), dtype=np.float32).reshape(nt, DS_HC).copy()
-            f.seek(nt * DS_HC * 4, 1)
-            g0 = np.frombuffer(f.read(nt * DS_HC * 4), dtype=np.float32).reshape(nt, DS_HC).copy()
-            f.seek(nt * DS_HC * 4, 1)
-            segs[sid] = {"bends": bends, "x0": x0, "lo0": lo0, "dot0": dot0, "g0": g0}
-    return segs
-
-
-def read_nc_bin(path: str) -> dict[str, dict[str, np.ndarray | None]]:
-    segs: dict[str, dict[str, np.ndarray | None]] = {}
-    with open(path, "rb") as f:
-        ns, sr = struct.unpack("<II", f.read(8))
-        for _ in range(ns):
-            (lid,) = struct.unpack("<I", f.read(4))
-            sid = f.read(lid).decode("utf-8")
-            (nt,) = struct.unpack("<I", f.read(4))
-            f.seek(nt * 4, 1)
-            bends = np.frombuffer(f.read(nt * 4), dtype=np.uint32).copy()
-            x0 = np.frombuffer(f.read(nt * NC_EMBD * NC_HC * 2), dtype=np.float16).reshape(nt, NC_HC, NC_EMBD).copy()
-            f.seek(nt * NC_EMBD * NC_HC * 2, 1)
-            lo0 = np.frombuffer(f.read(nt * NC_EMBD * NC_HC * 2), dtype=np.float16).reshape(nt, NC_HC, NC_EMBD).copy()
-            f.seek(nt * NC_EMBD * NC_HC * 2 * 3, 1)
-            r0 = None
-            if sr:
-                r0 = np.frombuffer(f.read(nt * ROW_DIM * 2), dtype=np.float16).reshape(nt, ROW_DIM).copy()
-                f.seek(nt * ROW_DIM * 2, 1)
-            segs[sid] = {"bends": bends, "x0": x0, "lo0": lo0, "r0": r0}
-    return segs
-
-
-def align_splits(ds_s, rows_s, mx_s) -> dict[str, np.ndarray]:
-    xd, ld, dd, gd, xm, lm, rr = [], [], [], [], [], [], []
-    for sid in sorted(mx_s.keys()):
-        if sid not in ds_s or sid not in rows_s:
-            continue
-        ds, rw, mx = ds_s[sid], rows_s[sid], mx_s[sid]
-        bmap = {int(be): j for j, be in enumerate(ds["bends"]) if be != 0xFFFFFFFF}
-        idn, idd = [], []
-        for i, be in enumerate(mx["bends"]):
-            if be != 0xFFFFFFFF and int(be) in bmap:
-                idn.append(i)
-                idd.append(bmap[int(be)])
-        if not idn:
-            continue
-        idn_arr, idd_arr = np.array(idn), np.array(idd)
-        xd.append(ds["x0"][idd_arr])
-        ld.append(ds["lo0"][idd_arr])
-        dd.append(ds["dot0"][idd_arr])
-        gd.append(ds["g0"][idd_arr])
-        xm.append(mx["x0"][idn_arr])
-        lm.append(mx["lo0"][idn_arr])
-        rr.append(rw["r0"][idn_arr])
-    return {
-        "x_ds": np.concatenate(xd),
-        "lo_ds": np.concatenate(ld),
-        "dot_ds": np.concatenate(dd),
-        "g_ds": np.concatenate(gd),
-        "x_mx": np.concatenate(xm),
-        "lo_mx": np.concatenate(lm),
-        "rows": np.concatenate(rr),
-    }
 
 
 def rms_norm(x: torch.Tensor, eps: float = EPS) -> torch.Tensor:
@@ -120,6 +45,13 @@ def rectified_smooth_gate(g: torch.Tensor, tau: float, temp: float) -> torch.Ten
         return torch.clamp(g - tau, 0.0, 1.0)
     ind = torch.clamp(torch.sigmoid((g - tau) / temp) * RECT_SCALE + RECT_BIAS, 0.0, 1.0)
     return g * ind
+
+
+def trust_region_scale(p99_raw: float, m4_equiv_scale: float) -> float:
+    """Respect the reference update bound even when the RMS target is much larger."""
+    if p99_raw == 0.0:
+        return 0.55 * m4_equiv_scale
+    return min(0.85 * m4_equiv_scale, 0.18 / p99_raw)
 
 
 def topk_retrieval(pred: torch.Tensor, target: torch.Tensor, k_list: tuple[int, ...] = (1, 5)) -> dict[str, float]:
@@ -210,8 +142,6 @@ def main() -> None:
     with torch.no_grad():
         k_ds_tr = (rows_tr @ w_k_ds.T).reshape(-1, DS_HC, DS_EMBD)
         k_ds_va = (rows_va @ w_k_ds.T).reshape(-1, DS_HC, DS_EMBD)
-        u_ds_tr = rows_tr @ w_v_ds.T
-        u_ds_va = rows_va @ w_v_ds.T
 
     # =========================================================================
     # STAGE A: Cusp-Weighted Sentinel Gate + Row-Orthonormal Q_K Regularization
@@ -355,11 +285,9 @@ def main() -> None:
         # Project through Stream-2 on-manifold Wiener filter
         a0 = a0_raw @ p_mhc
 
-        # Precompute training & validation gates under our new Stage-A gate
+        # Fit the value scale on the same training population as the covariance.
         kv_tr_f = rms_norm(torch.einsum("j,bjd->bd", best_a["S_K"], k_ds_tr) @ best_a["Q_K"].T)
-        kv_va_f = rms_norm(torch.einsum("j,bjd->bd", best_a["S_K"], k_ds_va) @ best_a["Q_K"].T)
         g_mx_tr = engram_gate((x2_tr_n * kv_tr_f * best_a["w_g"].unsqueeze(0)).sum(-1) / (NC_EMBD**0.5))
-        g_mx_va = engram_gate((x2_va_n * kv_va_f * best_a["w_g"].unsqueeze(0)).sum(-1) / (NC_EMBD**0.5))
 
     # 4. Low-Rank (r=64) Fisher-Penalized Surrogate-KL & Lexical-Anchor Refinement: A = (A0 + B_lr @ U_lr^T) @ P_mhc
     rank = 64
@@ -416,19 +344,17 @@ def main() -> None:
 
         # Trust-Region RMS Calibration:
         # Calibrate base scale so at reference alpha=0.50 and active rectified gate (tau=0.06, T_g=0.008),
-        # the 99th-percentile update ||alpha * f_rect(g) * v|| / ||x_mx[:,2]|| <= 0.18 (<= 1.6% RMSNorm damping!)
-        x2_va_norm = x2_va.norm(dim=-1).clamp(min=1e-4)
-        v_va_norm = v_raw_va.norm(dim=-1).clamp(min=1e-6)
-        f_ref = rectified_smooth_gate(g_mx_va, tau=0.06, temp=0.008)
-        raw_ratios = (0.50 * f_ref * v_va_norm) / x2_va_norm
+        # the 99th-percentile update ||alpha * f_rect(g) * v|| / ||x_mx[:,2]|| <= 0.18.
+        v_raw_tr = u_ds_tr_c @ w_align_m5
+        x2_tr_norm = x2_tr.norm(dim=-1).clamp(min=1e-4)
+        f_ref = rectified_smooth_gate(g_mx_tr, tau=0.06, temp=0.008)
+        raw_ratios = (0.50 * f_ref * v_raw_tr.norm(dim=-1)) / x2_tr_norm
         p99_raw = float(torch.quantile(raw_ratios, 0.99).item())
         # Also compute M4-comparable RMS scale for reference
         target_rms = float(du_mx2_tr.pow(2).mean().sqrt().item())
-        v_va_rms = float(v_raw_va.pow(2).mean().sqrt().item())
-        m4_equiv_scale = target_rms / max(v_va_rms, 1e-6)
-        tr_scale = (0.18 / max(p99_raw, 1e-6)) if p99_raw > 0 else (0.55 * m4_equiv_scale)
-        # Clamp scale conservatively within [0.35 * m4_equiv, 0.85 * m4_equiv]
-        scale = max(0.35 * m4_equiv_scale, min(0.85 * m4_equiv_scale, tr_scale))
+        v_tr_rms = float(v_raw_tr.pow(2).mean().sqrt().item())
+        m4_equiv_scale = target_rms / max(v_tr_rms, 1e-6)
+        scale = trust_region_scale(p99_raw, m4_equiv_scale)
 
         w_v_n = (w_align_m5.T @ w_v_ds_centered) * scale
         mean_v_drift = float((rows_va @ w_v_n.T).mean(dim=0).norm().item())
@@ -454,6 +380,8 @@ def main() -> None:
                 "ret_e": ret_e,
                 "ret_o": ret_o,
                 "m4_equiv_scale": round(m4_equiv_scale, 5),
+                "calibration_split": "train",
+                "reference_update_p99": p99_raw * scale,
                 "trust_region_scale": round(scale, 5),
             },
         }

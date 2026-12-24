@@ -9,98 +9,17 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import struct
+
 import numpy as np
 import torch
 import torch.nn.functional as F
 
-DS_EMBD, DS_HC = 5120, 4
-NC_EMBD, NC_HC = 3072, 3
-ROW_DIM = 6144
+if __package__:
+    from .activation_data import DS_EMBD, DS_HC, NC_EMBD, NC_HC, ROW_DIM, align_splits, read_ds_bin, read_nc_bin
+else:
+    from activation_data import DS_EMBD, DS_HC, NC_EMBD, NC_HC, ROW_DIM, align_splits, read_ds_bin, read_nc_bin
+
 EPS = 1e-6
-
-
-def read_ds_bin(path: str) -> dict[str, dict[str, np.ndarray]]:
-    segs: dict[str, dict[str, np.ndarray]] = {}
-    with open(path, "rb") as f:
-        (ns,) = struct.unpack("<I", f.read(4))
-        for _ in range(ns):
-            (lid,) = struct.unpack("<I", f.read(4))
-            sid = f.read(lid).decode("utf-8")
-            (nt,) = struct.unpack("<I", f.read(4))
-            f.seek(nt * 4, 1)
-            bends = np.frombuffer(f.read(nt * 4), dtype=np.uint32).copy()
-            x0 = np.frombuffer(f.read(nt * DS_EMBD * DS_HC * 2), dtype=np.float16).reshape(nt, DS_HC, DS_EMBD).copy()
-            f.seek(nt * DS_EMBD * DS_HC * 2, 1)
-            lo0 = np.frombuffer(f.read(nt * DS_EMBD * DS_HC * 2), dtype=np.float16).reshape(nt, DS_HC, DS_EMBD).copy()
-            f.seek(nt * DS_EMBD * DS_HC * 2, 1)
-            dot0 = np.frombuffer(f.read(nt * DS_HC * 4), dtype=np.float32).reshape(nt, DS_HC).copy()
-            f.seek(nt * DS_HC * 4, 1)
-            g0 = np.frombuffer(f.read(nt * DS_HC * 4), dtype=np.float32).reshape(nt, DS_HC).copy()
-            f.seek(nt * DS_HC * 4, 1)
-            segs[sid] = {"bends": bends, "x0": x0, "lo0": lo0, "dot0": dot0, "g0": g0}
-    return segs
-
-
-def read_nc_bin(path: str) -> dict[str, dict[str, np.ndarray | None]]:
-    segs: dict[str, dict[str, np.ndarray | None]] = {}
-    with open(path, "rb") as f:
-        ns, sr = struct.unpack("<II", f.read(8))
-        for _ in range(ns):
-            (lid,) = struct.unpack("<I", f.read(4))
-            sid = f.read(lid).decode("utf-8")
-            (nt,) = struct.unpack("<I", f.read(4))
-            f.seek(nt * 4, 1)
-            bends = np.frombuffer(f.read(nt * 4), dtype=np.uint32).copy()
-            x0 = np.frombuffer(f.read(nt * NC_EMBD * NC_HC * 2), dtype=np.float16).reshape(nt, NC_HC, NC_EMBD).copy()
-            f.seek(nt * NC_EMBD * NC_HC * 2, 1)
-            lo0 = np.frombuffer(f.read(nt * NC_EMBD * NC_HC * 2), dtype=np.float16).reshape(nt, NC_HC, NC_EMBD).copy()
-            f.seek(nt * NC_EMBD * NC_HC * 2 * 3, 1)
-            r0 = None
-            if sr:
-                r0 = np.frombuffer(f.read(nt * ROW_DIM * 2), dtype=np.float16).reshape(nt, ROW_DIM).copy()
-                f.seek(nt * ROW_DIM * 2, 1)
-            segs[sid] = {"bends": bends, "x0": x0, "lo0": lo0, "r0": r0}
-    return segs
-
-
-def align_splits(
-    ds_s: dict[str, dict[str, np.ndarray]],
-    rows_s: dict[str, dict[str, np.ndarray | None]],
-    mx_s: dict[str, dict[str, np.ndarray | None]],
-) -> dict[str, np.ndarray]:
-    xd, ld, dd, gd, xm, lm, rr = [], [], [], [], [], [], []
-    for sid in sorted(mx_s.keys()):
-        if sid not in ds_s or sid not in rows_s:
-            continue
-        ds, rw, mx = ds_s[sid], rows_s[sid], mx_s[sid]
-        bmap = {int(be): j for j, be in enumerate(ds["bends"]) if be != 0xFFFFFFFF}
-        idn, idd = [], []
-        assert mx["bends"] is not None
-        for i, be in enumerate(mx["bends"]):
-            if be != 0xFFFFFFFF and int(be) in bmap:
-                idn.append(i)
-                idd.append(bmap[int(be)])
-        if not idn:
-            continue
-        idn_arr, idd_arr = np.array(idn), np.array(idd)
-        xd.append(ds["x0"][idd_arr])
-        ld.append(ds["lo0"][idd_arr])
-        dd.append(ds["dot0"][idd_arr])
-        gd.append(ds["g0"][idd_arr])
-        assert mx["x0"] is not None and mx["lo0"] is not None and rw["r0"] is not None
-        xm.append(mx["x0"][idn_arr])
-        lm.append(mx["lo0"][idn_arr])
-        rr.append(rw["r0"][idn_arr])
-    return {
-        "x_ds": np.concatenate(xd),
-        "lo_ds": np.concatenate(ld),
-        "dot_ds": np.concatenate(dd),
-        "g_ds": np.concatenate(gd),
-        "x_mx": np.concatenate(xm),
-        "lo_mx": np.concatenate(lm),
-        "rows": np.concatenate(rr),
-    }
 
 
 def rms_norm(x: torch.Tensor, eps: float = EPS) -> torch.Tensor:
@@ -289,8 +208,8 @@ def main() -> None:
         r2_du = 1.0 - (du_ds_va_n @ w_align - du_mx2_va_n).pow(2).sum().item() / du_mx2_va_n.pow(2).sum().item()
 
         target_rms = float((lo_mx_tr[:, 2, :] - x_mx_tr[:, 2, :]).pow(2).mean().sqrt().item())
-        v_va_rms = float(((rows_va @ w_v_ds.T) @ w_align).pow(2).mean().sqrt().item())
-        scale = target_rms / max(v_va_rms, 1e-6)
+        v_tr_rms = float(((rows_tr @ w_v_ds.T) @ w_align).pow(2).mean().sqrt().item())
+        scale = target_rms / max(v_tr_rms, 1e-6)
         w_v_n = (w_align.T @ w_v_ds) * scale
         kv_f16 = torch.cat([wk_full, w_v_n], dim=0).cpu().numpy().astype(np.float16)
         wg_np = wg_full.cpu().numpy().astype(np.float32)
@@ -302,6 +221,7 @@ def main() -> None:
                 {
                     "h1_gate": {k: v for k, v in best_a.items() if isinstance(v, float)},
                     "h2_val": {"w": [we, wo, wx, wd], "lam": lam, "r2_du": r2_du, "ret_e": ret_e, "ret_o": ret_o},
+                    "calibration_split": "train",
                     "scale": scale,
                 },
                 sf,

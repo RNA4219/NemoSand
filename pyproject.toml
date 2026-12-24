@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "engram-graft"
-version = "0.2.0"
+version = "0.2.1"
 description = "Zero-copy cross-tokenizer, cross-model conditional memory (Engram) grafting onto frozen LLMs"
 readme = "README.md"
 license = { text = "LicenseRef-MITNC-1.0" }
