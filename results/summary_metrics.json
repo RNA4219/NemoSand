@@ -48,9 +48,10 @@
       "gate_tau": 0.05,
       "alpha0": 0.80
     },
-    "true_active_rate": 0.066,
-    "shuffled_active_rate": 0.001,
-    "shuffled_silent_items_on_omni300": "293/300 (97.7%)",
+    "gate_rate_source": "sweeps/val_sweep_m4mx.csv (engram_val, m4mx, tau=0.05, measured at alpha0=0.2)",
+    "true_active_rate": 0.0656535,
+    "shuffled_active_rate": 0.000607903,
+    "shuffled_equal_reported_nll_vs_base_on_omni300": "293/300 (97.7%)",
     "base_exact_acc": 0.14,
     "shuffled_exact_acc": 0.14,
     "true_exact_acc": 0.18,

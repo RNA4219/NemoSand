@@ -1,8 +1,8 @@
 diff --git a/src/models/nemochonk.cpp b/src/models/nemochonk.cpp
-index de7b9fa..f1ee56d 100644
+index de7b9fa..9bf5a65 100644
 --- a/src/models/nemochonk.cpp
 +++ b/src/models/nemochonk.cpp
-@@ -2,6 +2,1245 @@
+@@ -2,6 +2,1328 @@
  #include "llama-memory-hybrid-idx.h"
  #include "llama-memory-recurrent.h"
  
@@ -140,6 +140,42 @@ index de7b9fa..f1ee56d 100644
 +    // Include BOTH opening and closing turn delimiters so user/direct turns never inherit prior turn [THINK] phases:
 +    // 1=<s>, 2=</s>, 3=[INST], 4=[/INST], 7=[TOOL_RESULTS], 8=[/TOOL_RESULTS], 17=[SYSTEM_PROMPT], 18=[/SYSTEM_PROMPT]
 +    return tk == 1 || tk == 2 || tk == 3 || tk == 4 || tk == 7 || tk == 8 || tk == 17 || tk == 18;
++}
++
++// A byte-fallback piece may stop inside a code point. Tokenizing the partial
++// character or orphaned left-edge continuation bytes can produce U+FFFD collisions.
++static bool nc_complete_utf8_end(const std::string & text) {
++    const size_t n = text.size();
++    if (n == 0) return false;
++    size_t i = n - 1;
++    while (i > 0 && n - i < 4 && ((uint8_t) text[i] & 0xc0) == 0x80) --i;
++    const uint8_t b = (uint8_t) text[i];
++    if (b < 0x80) return n - i == 1;
++    if (b < 0xc2 || b > 0xf4) return false;
++    const size_t width = (b < 0xe0 ? 2u : b < 0xf0 ? 3u : 4u);
++    if (n - i != width) return false;
++    if (width >= 3u) {
++        const uint8_t b1 = (uint8_t) text[i + 1];
++        if ((b == 0xe0 && b1 < 0xa0) || (b == 0xed && b1 >= 0xa0)) return false;
++        if ((b == 0xf0 && b1 < 0x90) || (b == 0xf4 && b1 > 0x8f)) return false;
++    }
++    return true;
++}
++
++static void nc_strip_leading_utf8_cont(std::string & text) {
++    size_t k = 0;
++    while (k < text.size() && ((uint8_t) text[k] & 0xc0) == 0x80) ++k;
++    if (k > 0) text.erase(0, k);
++}
++
++static void nc_trim_incomplete_utf8_end(std::string & text) {
++    nc_strip_leading_utf8_cont(text);
++    while (!text.empty() && !nc_complete_utf8_end(text)) {
++        size_t n = text.size();
++        size_t i = n - 1;
++        while (i > 0 && n - i < 4 && ((uint8_t) text[i] & 0xc0) == 0x80) --i;
++        text.resize(i);
++    }
 +}
 +
 +static void nc_free_locked(nc_engram_state & st) {
@@ -435,7 +471,6 @@ index de7b9fa..f1ee56d 100644
 +        if (smask->buffer) {
 +            ggml_backend_tensor_set(smask, st.stream_mask, 0, sizeof(st.stream_mask));
 +        }
-+        const bool skip_decode = st.prefill_only && (nt == 1);
 +        const int32_t W = std::max(1, st.window_tokens);
 +
 +        std::unordered_map<llama_seq_id, llama_pos> seq_max_pos;
@@ -500,6 +535,18 @@ index de7b9fa..f1ee56d 100644
 +            const bool is_embd = ubatch->is_mixed() && ubatch->type[i];
 +            const llama_token cur_tok = is_embd ? -1 : ubatch->token[i];
 +            const bool invalid_seq = (ubatch->n_seq_id[i] <= 0 || pos < 0 || pos > NC_ENG_MAX_POS);
++            // A decode step may contain one token for each of several sequences.
++            // For a shared token, suppress injection if any owner is decoding.
++            bool skip_decode = false;
++            if (st.prefill_only && !invalid_seq) {
++                for (int s = 0; s < ubatch->n_seq_id[i]; ++s) {
++                    const llama_seq_id sid = ubatch->seq_id[i][s];
++                    if (seq_min_pos.at(sid) == seq_max_pos.at(sid)) {
++                        skip_decode = true;
++                        break;
++                    }
++                }
++            }
 +            const bool dead = skip_decode || is_embd || invalid_seq || nc_is_nano_control(nano_vocab, cur_tok);
 +            is_dead[(size_t) i] = dead ? 1 : 0;
 +            int32_t * rdst = all_rids.data() + (size_t) i * NC_ENG_N_SLOTS * NC_ENG_N_COLS;
@@ -586,11 +633,23 @@ index de7b9fa..f1ee56d 100644
 +                        }
 +                        std::reverse(prompt_toks.begin(), prompt_toks.end());
 +                    }
-+                    if (!prompt_toks.empty()) {
-+                        for (llama_token tk : prompt_toks) nc_append_piece(nano_vocab, tk, piece_buf, sizeof(piece_buf), utf8);
-+                        utf8.push_back('\n');
++                    std::string ans_utf8;
++                    for (llama_token tk : win_toks) nc_append_piece(nano_vocab, tk, piece_buf, sizeof(piece_buf), ans_utf8);
++                    nc_strip_leading_utf8_cont(ans_utf8);
++                    if (nc_complete_utf8_end(ans_utf8)) {
++                        std::string prompt_utf8;
++                        if (!prompt_toks.empty()) {
++                            for (llama_token tk : prompt_toks) nc_append_piece(nano_vocab, tk, piece_buf, sizeof(piece_buf), prompt_utf8);
++                            nc_trim_incomplete_utf8_end(prompt_utf8);
++                        }
++                        if (!prompt_utf8.empty()) {
++                            utf8 = prompt_utf8;
++                            utf8.push_back('\n');
++                            utf8.append(ans_utf8);
++                        } else {
++                            utf8 = std::move(ans_utf8);
++                        }
 +                    }
-+                    for (llama_token tk : win_toks) nc_append_piece(nano_vocab, tk, piece_buf, sizeof(piece_buf), utf8);
 +                } else {
 +                    win_toks.clear();
 +                    int32_t n_real = 0;
@@ -610,14 +669,30 @@ index de7b9fa..f1ee56d 100644
 +                        n_real++;
 +                        if (n_real >= W) break;
 +                    }
++                    std::string seg;
++                    std::vector<std::string> segs;
 +                    for (auto it = win_toks.rbegin(); it != win_toks.rend(); ++it) {
-+                        if (*it == -9999) utf8.push_back('\n');
-+                        else nc_append_piece(nano_vocab, *it, piece_buf, sizeof(piece_buf), utf8);
++                        if (*it == -9999) {
++                            nc_trim_incomplete_utf8_end(seg);
++                            if (!seg.empty()) segs.push_back(std::move(seg));
++                            seg.clear();
++                        } else {
++                            nc_append_piece(nano_vocab, *it, piece_buf, sizeof(piece_buf), seg);
++                        }
++                    }
++                    nc_strip_leading_utf8_cont(seg);
++                    if (nc_complete_utf8_end(seg)) {
++                        for (const auto & ps : segs) {
++                            utf8.append(ps);
++                            utf8.push_back('\n');
++                        }
++                        utf8.append(seg);
 +                    }
 +                }
 +
++                nc_strip_leading_utf8_cont(utf8);
 +                int32_t nd = 0;
-+                if (!utf8.empty()) {
++                if (nc_complete_utf8_end(utf8)) {
 +                    nd = llama_tokenize(st.ds_vocab, utf8.c_str(), (int32_t) utf8.size(), ds_ids_vec.data(), (int32_t) ds_ids_vec.size(), false, false);
 +                    if (nd < 0) {
 +                        ds_ids_vec.resize((size_t) (-nd));
@@ -787,8 +862,9 @@ index de7b9fa..f1ee56d 100644
 +    bool can_reuse(const llm_graph_params & params) override {
 +        nc_engram_state & st = nc_eng();
 +        std::lock_guard<std::mutex> lock(st.mu);
-+        if (!st.initialized || !st.enabled || st.graph_gen != saved_gen) return false;
-+        if (!keep || !smask || (!rows[0] && !rows[1])) return false;
++        if (st.graph_gen != saved_gen) return false;
++        if (!keep) return !smask && !rows[0] && !rows[1]; // generation guard on a bypass graph
++        if (!st.initialized || !st.enabled || !smask || (!rows[0] && !rows[1])) return false;
 +        const int64_t nt = (int64_t) params.ubatch.n_tokens;
 +        if (keep->ne[2] != nt) return false;
 +        for (int e = 0; e < NC_ENG_N_SLOTS; ++e) {
@@ -956,7 +1032,14 @@ index de7b9fa..f1ee56d 100644
 +    st.gate_tau[1]            = 0.0f;
 +    st.smooth_temp[0]         = 0.0f;
 +    st.smooth_temp[1]         = 0.0f;
++    std::fill_n(st.stream_mask, NC_ENG_N_STREAM, 1.0f);
++    st.prefill_only           = false;
++    st.capture_rows           = false;
 +    st.phase_schedule_enabled = false;
++    st.alpha_think            = 0.30f;
++    st.tau_think              = 0.07f;
++    st.alpha_ans              = 0.80f;
++    st.tau_ans                = 0.05f;
 +    st.think_bridge_mode      = 0;
 +    st.cache_enabled          = true;
 +    nc_apply_env_overrides_locked(st, false);
@@ -1248,7 +1331,7 @@ index de7b9fa..f1ee56d 100644
  void llama_model_nemochonk::load_arch_hparams(llama_model_loader & ml) {
      ml.get_key(LLM_KV_ATTENTION_LAYERNORM_RMS_EPS,  hparams.f_norm_rms_eps);
      ml.get_key(LLM_KV_ATTENTION_LAYERNORM_EPS,      hparams.f_norm_eps);
-@@ -249,7 +1488,133 @@ ggml_tensor * llama_model_nemochonk::graph::build_trunk(llm_graph_input_mem_hybr
+@@ -249,7 +1571,134 @@ ggml_tensor * llama_model_nemochonk::graph::build_trunk(llm_graph_input_mem_hybr
          streams = ggml_add(ctx0, build_lora_mm(mix, streams), build_lora_mm(w, u));
      };
  
@@ -1283,8 +1366,9 @@ index de7b9fa..f1ee56d 100644
 +    ggml_tensor * inp_engram_alpha0 = nullptr;
 +    ggml_tensor * inp_engram_tau0   = nullptr;
 +    ggml_tensor * inp_engram_smask  = nullptr;
++    // Even a disabled or zero-alpha graph must reject reuse after reactivation.
++    auto einp = std::make_unique<llm_graph_input_nemochonk_engram>(model.vocab, cur_gen);
 +    if (use_engram) {
-+        auto einp = std::make_unique<llm_graph_input_nemochonk_engram>(model.vocab, cur_gen);
 +        for (int e = 0; e < NC_ENG_N_SLOTS; ++e) {
 +            if (!slot_active[e]) continue;
 +            const int il_e = (e == 0) ? 1 : 14;
@@ -1315,8 +1399,8 @@ index de7b9fa..f1ee56d 100644
 +        ggml_set_name(inp_engram_smask, "nc_engram_smask");
 +        einp->smask = inp_engram_smask;
 +
-+        res->add_input(std::move(einp));
 +    }
++    res->add_input(std::move(einp));
 +
      for (int il = 0; il < n_layer; ++il) {
 +        if (inp_engram_keep && (il == 1 || il == 14)) {

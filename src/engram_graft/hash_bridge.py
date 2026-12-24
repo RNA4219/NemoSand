@@ -43,7 +43,7 @@ def compute_engram_row_ids(
     shuffle_seed: int = 42,
     slot: int = 0,
 ) -> list[int]:
-    """Exact bit-identical port of DeepSeek-V4.1 rolling XOR-multiply-prime-mod N-gram hash."""
+    """Return row IDs, or no rows for an invalid current token as in the C++ bridge."""
     n_cols = (ngram_size - 1) * heads_per_ngram
     if len(multipliers) != ngram_size:
         raise ValueError(f"Expected {ngram_size} multipliers, got {len(multipliers)}")
@@ -57,10 +57,12 @@ def compute_engram_row_ids(
 
     n_ds = len(donor_token_ids)
     toks = [0] * ngram_size
-    blocked = dead_current or (n_ds <= 0)
-    c0 = DEAD_TOKEN if blocked else canonical_id(donor_token_ids[n_ds - 1])
-    blocked = blocked or (c0 == DEAD_TOKEN)
-    toks[0] = pad_mapped if blocked else c0
+    if dead_current or not n_ds:
+        return []
+    toks[0] = canonical_id(donor_token_ids[-1])
+    if toks[0] == DEAD_TOKEN:
+        return []
+    blocked = False
 
     for shift in range(1, ngram_size):
         idx = n_ds - 1 - shift
@@ -104,7 +106,8 @@ class CausalCrossTokenizerBridge:
         think_open_id: int = 34,
         think_close_id: int = 35,
         inst_close_id: int = 4,
-        turn_boundary_ids: Sequence[int] = (1, 2, 3, 7, 17),
+        turn_boundary_ids: Sequence[int] = (1, 2, 3, 7, 17, 18),
+        tool_results_close_id: int = 8,
     ) -> None:
         if window_tokens < 1:
             raise ValueError("window_tokens must be >= 1")
@@ -118,7 +121,8 @@ class CausalCrossTokenizerBridge:
         self.think_open_id = think_open_id
         self.think_close_id = think_close_id
         self.inst_close_id = inst_close_id
-        self.turn_boundary_ids = frozenset(turn_boundary_ids)
+        self.answer_start_ids = frozenset((inst_close_id, tool_results_close_id))
+        self.turn_boundary_ids = frozenset(turn_boundary_ids) | self.answer_start_ids
 
     def classify_token_phase(self, recipient_prefix: Sequence[int], pos: int) -> tuple[int, int, int]:
         """Classify causal token phase: (phase, think_open_pos, think_close_pos).
@@ -143,8 +147,62 @@ class CausalCrossTokenizerBridge:
                     phase = 1
                 break
             elif tk in self.turn_boundary_ids:
+                if phase == 0 and tk in self.answer_start_ids:
+                    phase = 2
                 break
         return phase, think_open_pos, think_close_pos
+
+    @staticmethod
+    def _strip_leading_utf8_cont(raw: bytes) -> bytes:
+        k = 0
+        n = len(raw)
+        while k < n and (raw[k] & 0xC0) == 0x80:
+            k += 1
+        return raw[k:]
+
+    @staticmethod
+    def _is_complete_utf8_end(raw: bytes) -> bool:
+        if not raw:
+            return False
+        n = len(raw)
+        i = n - 1
+        while i > 0 and n - i < 4 and (raw[i] & 0xC0) == 0x80:
+            i -= 1
+        lead = raw[i]
+        if lead < 0x80:
+            return n - i == 1
+        if lead < 0xC2 or lead > 0xF4:
+            return False
+        width = 2 if lead < 0xE0 else 3 if lead < 0xF0 else 4
+        if n - i != width:
+            return False
+        if width >= 3:
+            b1 = raw[i + 1]
+            if (lead == 0xE0 and b1 < 0xA0) or (lead == 0xED and b1 >= 0xA0):
+                return False
+            if (lead == 0xF0 and b1 < 0x90) or (lead == 0xF4 and b1 > 0x8F):
+                return False
+        return True
+
+    @classmethod
+    def _trim_incomplete_utf8_end(cls, raw: bytes) -> bytes:
+        cur = cls._strip_leading_utf8_cont(raw)
+        while cur and not cls._is_complete_utf8_end(cur):
+            n = len(cur)
+            i = n - 1
+            while i > 0 and n - i < 4 and (cur[i] & 0xC0) == 0x80:
+                i -= 1
+            cur = cur[:i]
+        return cur
+
+    def _encode_suffix(self, raw: bytes) -> tuple[bool, list[int]]:
+        # Strip orphaned continuation bytes sliced at the left window edge,
+        # and skip lookup if the trailing code point is incomplete or RFC 3629-illegal.
+        raw = self._strip_leading_utf8_cont(raw)
+        if not self._is_complete_utf8_end(raw):
+            return True, []
+        ids = list(self._donor_encode(raw))
+        return not ids, ids
 
     def donor_suffix_ids(self, recipient_prefix: Sequence[int], pos: int) -> tuple[bool, list[int]]:
         """Return (is_dead, donor_ids_for_trailing_window) using ONLY recipient_prefix[:pos+1]."""
@@ -163,9 +221,7 @@ class CausalCrossTokenizerBridge:
             if start > pos:
                 return True, []
             raw = b"".join(self._decode_piece(recipient_prefix[k]) for k in range(start, pos + 1))
-            if not raw:
-                return True, []
-            return False, list(self._donor_encode(raw))
+            return self._encode_suffix(raw)
 
         transparent = {self.think_open_id, self.think_close_id, self.inst_close_id}
         phase, think_open_pos, think_close_pos = self.classify_token_phase(recipient_prefix, pos)
@@ -185,7 +241,7 @@ class CausalCrossTokenizerBridge:
             prompt_pieces: list[bytes] = []
             if rem > 0 and think_open_pos > 0:
                 p_idx = think_open_pos - 1
-                while p_idx >= 0 and recipient_prefix[p_idx] == self.inst_close_id:
+                while p_idx >= 0 and recipient_prefix[p_idx] in self.answer_start_ids:
                     p_idx -= 1
                 while p_idx >= 0 and len(prompt_pieces) < rem:
                     tk = recipient_prefix[p_idx]
@@ -194,8 +250,12 @@ class CausalCrossTokenizerBridge:
                     prompt_pieces.append(self._decode_piece(tk))
                     p_idx -= 1
                 prompt_pieces.reverse()
-            raw = (b"".join(prompt_pieces) + b"\n" + b"".join(ans_pieces)) if prompt_pieces else b"".join(ans_pieces)
-            return (False, list(self._donor_encode(raw))) if raw else (True, [])
+            ans_raw = self._strip_leading_utf8_cont(b"".join(ans_pieces))
+            if not self._is_complete_utf8_end(ans_raw):
+                return True, []
+            prompt_raw = self._trim_incomplete_utf8_end(b"".join(prompt_pieces)) if prompt_pieces else b""
+            raw = (prompt_raw + b"\n" + ans_raw) if prompt_raw else ans_raw
+            return self._encode_suffix(raw)
 
         # Mode 1 (or Mode 2 in Phase 0/1): newline-transparent across [THINK], [/THINK], [/INST]
         chunks_rev: list[bytes] = []
@@ -217,10 +277,15 @@ class CausalCrossTokenizerBridge:
             if n_real >= self.window_tokens:
                 break
         chunks_rev.reverse()
-        raw = b"".join(chunks_rev)
-        if not raw:
+        segments = b"".join(chunks_rev).split(b"\n")
+        if len(segments) == 1:
+            return self._encode_suffix(segments[0])
+        tail = self._strip_leading_utf8_cont(segments[-1])
+        if not self._is_complete_utf8_end(tail):
             return True, []
-        return False, list(self._donor_encode(raw))
+        cleaned_prefix = [s for s in (self._trim_incomplete_utf8_end(seg) for seg in segments[:-1]) if s]
+        raw = b"\n".join([*cleaned_prefix, tail])
+        return self._encode_suffix(raw)
 
 
 def match_shared_vocabulary(

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import math
+import os
 import pathlib
 import re
 import struct
@@ -75,6 +77,83 @@ def test_rolling_hash_and_shuffled_control_invariants() -> None:
         shuffled=False,
     )
     assert r_true == r_true_2
+
+
+def test_invalid_current_token_skips_lookup_but_missing_history_pads() -> None:
+    config = dict(token_map=[0, -1, 2, 3], pad_mapped=2, multipliers=[3, 5, 7, 11],
+                  head_offsets=[0, 101, 202], head_primes=[101] * 3, heads_per_ngram=1)
+    for ids in ([], [3, -1], [3, 1], [3, 99]):
+        assert compute_engram_row_ids(ids, **config) == []
+        assert compute_engram_row_ids(ids, shuffled=True, **config) == []
+    assert compute_engram_row_ids([3], dead_current=True, **config) == []
+    expected = compute_engram_row_ids([2, 2, 2, 3], **config)
+    assert len(expected) == 3
+    assert compute_engram_row_ids([3], **config) == expected
+    assert compute_engram_row_ids([0, 1, 3], **config) == expected
+
+
+def test_hash_demo_depends_on_bytes_not_recipient_vocabulary(capsys: pytest.CaptureFixture) -> None:
+    from engram_graft.cli import main
+
+    def rows(*pieces: str) -> list[int]:
+        assert main(["hash-demo", "--pieces", *pieces]) == 0
+        return json.loads(capsys.readouterr().out)["true_hash_rows_head6"]
+
+    assert rows("abc") == rows("a", "b", "c")
+    assert rows("abc") != rows("xyz")
+    assert rows("abc") != rows("ab#")  # 'c' and '#' differ by 64.
+    assert rows("東京") != rows("大阪")
+    assert rows("") == []
+
+
+@pytest.mark.parametrize("text", ["é", "車", "🍵"])
+def test_incomplete_utf8_skips_only_the_partial_position(text: str) -> None:
+    raw = text.encode()
+    encoded = []
+    bridge = CausalCrossTokenizerBridge(
+        recipient_decode_piece=lambda t: bytes([t]),
+        recipient_is_control=lambda t: False,
+        donor_encode_utf8=lambda b: encoded.append(b) or list(b),
+    )
+    for pos in range(len(raw) - 1):
+        assert bridge.donor_suffix_ids(raw, pos) == (True, [])
+    assert not encoded
+    assert bridge.donor_suffix_ids(raw, len(raw) - 1) == (False, list(raw))
+    assert encoded == [raw]
+
+
+def test_utf8_left_edge_window_slice_mode2_and_rfc3629_bounds() -> None:
+    # F-01: window_tokens=8 slicing "🍵🍶!" at pos=8 must strip orphaned leading continuation bytes
+    raw = "🍵🍶!".encode("utf-8")  # 4 + 4 + 1 = 9 bytes
+    seen: list[bytes] = []
+    br0 = CausalCrossTokenizerBridge(
+        recipient_decode_piece=lambda t: bytes([t]),
+        recipient_is_control=lambda t: False,
+        donor_encode_utf8=lambda b: seen.append(b) or list(b),
+        window_tokens=8,
+        think_bridge_mode=0,
+    )
+    dead, ids = br0.donor_suffix_ids(raw, 8)
+    assert not dead
+    expected = "🍶!".encode("utf-8")
+    assert seen[-1] == expected and ids == list(expected)
+
+    # F-02: Mode 2 prompt ending mid-codepoint (0xE8) before [/INST][THINK]a[/THINK]b must trim incomplete prompt byte
+    seen2: list[bytes] = []
+    vocab = {100: b"\xe8", 101: b"a", 102: b"b"}
+    br2 = CausalCrossTokenizerBridge(
+        recipient_decode_piece=lambda t: vocab[t],
+        recipient_is_control=lambda t: t < 100,
+        donor_encode_utf8=lambda b: seen2.append(b) or list(b),
+        window_tokens=8,
+        think_bridge_mode=2,
+    )
+    dead2, _ = br2.donor_suffix_ids([3, 100, 4, 34, 101, 35, 102], 6)
+    assert not dead2 and seen2[-1] == b"b"
+
+    # F-08: RFC 3629 illegal overlongs, UTF-16 surrogates, and >U+10FFFF must be rejected
+    for illegal in (b"\xe0\x80\x80", b"\xed\xa0\x80", b"\xf0\x80\x80\x80", b"\xf4\x90\x80\x80"):
+        assert br0.donor_suffix_ids(illegal, len(illegal) - 1) == (True, [])
 
 
 def test_causal_cross_tokenizer_bridge_byte_equivalence() -> None:
@@ -175,9 +254,14 @@ def test_shared_vocab_matching_and_cli_execution() -> None:
     pairs = match_shared_vocabulary(donor, recip)
     assert pairs == [(10, 500, b" sequence"), (12, 900, b"Goby\xc3\xb4")]
 
+    cli_env = dict(os.environ)
+    src_path = str(REPO_ROOT / "src")
+    cli_env["PYTHONPATH"] = f"{src_path}{os.pathsep}{cli_env['PYTHONPATH']}" if cli_env.get("PYTHONPATH") else src_path
+
     p1 = subprocess.run(
         [sys.executable, "-m", "engram_graft", "hash-demo"],
         cwd=str(REPO_ROOT),
+        env=cli_env,
         capture_output=True,
         text=True,
         check=True,
@@ -188,6 +272,7 @@ def test_shared_vocab_matching_and_cli_execution() -> None:
     p2 = subprocess.run(
         [sys.executable, "-m", "engram_graft", "audit-results", "--results-dir", "results"],
         cwd=str(REPO_ROOT),
+        env=cli_env,
         capture_output=True,
         text=True,
         check=True,
@@ -195,6 +280,13 @@ def test_shared_vocab_matching_and_cli_execution() -> None:
     d2 = json.loads(p2.stdout)
     assert d2["mxfp4_m4_sparse_omni100"]["grafted_acc"] == 0.18
     assert d2["mxfp4_m4_sparse_omni100"]["shuffled_acc"] == 0.14
+    metrics = d2["mxfp4_m4_sparse_omni100"]
+    with (REPO_ROOT / "results/sweeps/val_sweep_m4mx.csv").open(newline="", encoding="utf-8") as f:
+        row = next(r for r in csv.DictReader(f) if (r["cand"], r["tau"], r["alpha0"]) == ("m4mx", "0.05", "0.2"))
+    ratio = float(row["act_frac_true"]) / float(row["act_frac_shuf"])
+    assert metrics["gate_selectivity_ratio"] == round(ratio, 1) == 108.0
+    assert "engram_val" in metrics["gate_rate_source"]
+    assert metrics["mcnemar_comparator"] == "base"
     assert d2["v02_kernel_and_selective_audit"]["warm_fetch_speedup_x"] == 80.21
     assert d2["v02_kernel_and_selective_audit"]["cache_max_delta_logit"] == 0.0
     assert d2["v02_kernel_and_selective_audit"]["union_mx1_and_3phase_aaii128_correct"] == 78
@@ -298,6 +390,23 @@ def test_h4_three_phase_schedule_and_prompt_anchored_bridge() -> None:
     assert resolve_three_phase_schedule(2) == (0.80, 0.05)
 
 
+@pytest.mark.parametrize("mode", [0, 1, 2])
+def test_empty_donor_and_direct_answer_boundaries(mode: int) -> None:
+    br = CausalCrossTokenizerBridge(
+        recipient_decode_piece=lambda t: {1000: b"context", 1001: b"answer", 1002: b"empty"}[t],
+        recipient_is_control=lambda t: t < 1000,
+        donor_encode_utf8=lambda raw: [] if raw.endswith(b"empty") else list(raw),
+        think_bridge_mode=mode,
+    )
+    for delim in (4, 8):
+        assert br.classify_token_phase([34, 1000, delim, 1001], 3) == (2, -1, -1)
+    assert br.classify_token_phase([35, 18, 1001], 2) == (0, -1, -1)
+    assert br.donor_suffix_ids([1002], 0) == (True, [])
+    if mode == 2:
+        seq = [7, 1000, 8, 34, 1002, 35, 1001]
+        assert br.donor_suffix_ids(seq, 6) == (False, list(b"context\nanswer"))
+
+
 def test_h5_hot_row_cache_bit_exactness_and_h6_smooth_gate(tmp_path: pathlib.Path) -> None:
     header = b"GGUF" + b"\x00" * 188
     rows_raw = bytearray(header)
@@ -324,6 +433,39 @@ def test_h5_hot_row_cache_bit_exactness_and_h6_smooth_gate(tmp_path: pathlib.Pat
     assert g_low < 0.001
     assert g_mid > 0.04  # vs ReLU-shift 0.010 (4x better signal retention on moderate p95 hits!)
     assert math.isclose(g_high, 0.35, rel_tol=1e-4)
+
+
+@pytest.mark.parametrize(("pred", "gold", "expected"), [
+    ("June 16, 1902", "June 24, 1902", "incorrect"),
+    ("June 24, 1902.", "June 24, 1902", "correct"),
+    ("On June 16, 1902, 24 delegates met.", "June 24, 1902", "incorrect"),
+    ("Approximately 25,000–45,000 cycles per second.", "Approximately 18,000–45,000 cycles per second.", "incorrect"),
+    ("Approximately 18,000–42,000 cycles per second.", "Approximately 18,000–45,000 cycles per second.", "incorrect"),
+    ("Approximately 18,000–45,000 cycles per second (18–45 kHz).", "Approximately 18,000–45,000 cycles per second.", "correct"),
+    ("About 190,000 personnel.", "190000", "correct"),
+    ("About 190 000 personnel.", "190,000", "correct"),
+    ("The number was 1945.", "45", "incorrect"),
+    ("It was 174%.", "17.4%", "incorrect"),
+    ("17.40%", "17.4%", "correct"),
+    ("approximately 17.4 million growth", "approximately 17.4% growth", "incorrect"),
+    ("5", ".5", "incorrect"),
+    ("+40 degrees Celsius temperature", "-40 degrees Celsius temperature", "incorrect"),
+    ("−40", "-40", "correct"),
+    ("Values are 0.5,100.", "0.5 and 100", "correct"),
+    ("18-45 Hz", "18–45 Hz", "correct"),
+    ("1939–1945", "1939-1945", "correct"),
+    ("In 1945, unit 1939 was disbanded.", "1939–1945", "incorrect"),
+    ("[THINK]June 24, 1902[/THINK]June 16, 1902</s>", "June 24, 1902", "incorrect"),
+    ("[THINK] Maybe June 24, 1902? Wait, I have no idea...", "June 24, 1902", "incorrect"),
+    ("A thread-safe context can keep final field guarantees.", "A final-field-safe context", "incorrect"),
+    ("A non-final-field-safe context.", "A final-field-safe context", "incorrect"),
+    ("It is a final field safe context.", "A final-field-safe context", "correct"),
+    ("An X ray image", "X-ray", "correct"),
+    ("The party was warm.", "art war", "incorrect"),
+])
+def test_factual_answer_preserves_numbers_and_compounds(pred: str, gold: str, expected: str) -> None:
+    result = grade_selective_factual_answer(pred, gold)
+    assert result["strict_verdict"] == result["semantic_verdict"] == expected
 
 
 def test_h7_selective_risk_coverage_dual_abstention_grading() -> None:
